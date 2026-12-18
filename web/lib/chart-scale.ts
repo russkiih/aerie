@@ -66,7 +66,10 @@ function round(x: number) {
 /** Short axis label: 950, 1.2k, 3.4M. Mirrors charts.tsx `compact`. */
 export function compact(n: number) {
   const neg = n < 0;
-  const a = Math.abs(n);
+  // round first so 999.6 reads "1k" and 999_960 reads "1M", not "1000" / "1000k"
+  let a = Math.abs(n);
+  if (a < 1000) a = Math.round(a);
+  else if (a < 1_000_000 && Math.round(a / 100) >= 10_000) a = 1_000_000;
   let s: string;
   if (a >= 1_000_000) s = (a / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M";
   else if (a >= 1000) s = (a / 1000).toFixed(1).replace(/\.0$/, "") + "k";
