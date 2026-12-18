@@ -67,3 +67,24 @@ export function splitHidden<T extends { id: string }>(
   for (const p of projects) (set.has(p.id) ? hidden : shown).push(p);
   return [shown, hidden];
 }
+
+// The last signed-in Google email, so a reload can apply that account's
+// hidden list before Google answers "who is this?" (no flash of hidden
+// projects). Only a hint: the real email replaces it as soon as it loads.
+const LAST_EMAIL_KEY = "aerie_hidden_projects_last_email_v1";
+
+export function rememberEmail(email: string | null | undefined): void {
+  try {
+    if (email) localStorage.setItem(LAST_EMAIL_KEY, email.trim().toLowerCase());
+  } catch {
+    /* storage blocked: no hint, nothing else breaks */
+  }
+}
+
+export function lastEmail(): string | null {
+  try {
+    return localStorage.getItem(LAST_EMAIL_KEY);
+  } catch {
+    return null;
+  }
+}

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteFooter } from "@/components/SiteFooter";
 import { recordUserCounts } from "@/lib/user-deltas";
-import { readHidden, setProjectHidden, showAllHidden, splitHidden } from "@/lib/hidden-projects";
+import { lastEmail, readHidden, rememberEmail, setProjectHidden, showAllHidden, splitHidden } from "@/lib/hidden-projects";
 import {
   requestToken,
   isConfigured,
@@ -473,7 +473,21 @@ export default function LiveApp() {
   const pro = tier === "pro";
   const userEmail = user?.email || null;
 
+  // Hides made before the email loaded (slow Google lookup): id -> hidden.
+  const pendingHides = useRef(new Map<string, boolean>());
   useEffect(() => {
+    if (!userEmail) {
+      // Not known yet: use the last signed-in account's list as a hint so
+      // hidden projects don't flash on reload. Replaced once the email loads.
+      setHiddenIds(readHidden(lastEmail()));
+      return;
+    }
+    // Save the hides made while we didn't know whose list it was, then load.
+    pendingHides.current.forEach((hide, id) =>
+      setProjectHidden(userEmail, id, hide)
+    );
+    pendingHides.current.clear();
+    rememberEmail(userEmail);
     setHiddenIds(readHidden(userEmail));
   }, [userEmail]);
 
@@ -485,13 +499,14 @@ export default function LiveApp() {
   }, [hideToast]);
 
   function setHidden(id: string, hide: boolean) {
-    // In-memory first, so it still works for this visit if the email hasn't
-    // loaded or storage is blocked; persisted when we know whose list it is.
+    // In-memory first; saved now if we know whose list it is, else queued in
+    // pendingHides and saved as soon as the email loads.
     setHiddenIds((prev) => {
       const rest = prev.filter((x) => x !== id);
       return hide ? [...rest, id] : rest;
     });
     if (userEmail) setProjectHidden(userEmail, id, hide);
+    else pendingHides.current.set(id, hide);
   }
 
   function hideProject(p: LiveProject) {
@@ -507,6 +522,7 @@ export default function LiveApp() {
   }
 
   function showAllProjects() {
+    if (!userEmail) hiddenIds.forEach((id) => pendingHides.current.set(id, false));
     setHiddenIds(showAllHidden(userEmail));
     setHideToast(null);
   }
