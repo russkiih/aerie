@@ -123,12 +123,18 @@ const subDoc = (email) => db.collection("subscriptions").doc(email);
 // Pro = a live Stripe subscription, or a hand-set `comp: true` on the doc
 // (complimentary/owner access). The webhook writes with merge and never
 // touches `comp`, so a comp grant survives any later Stripe status change.
-// Stripe statuses that mean "this subscription is still the customer's":
-// a new checkout must not create a second one alongside it. past_due and
-// unpaid are included because Stripe is still retrying that subscription.
+// Stripe statuses that mean "this subscription is still the customer's"
+// (the webhook won't let an event about another subscription overwrite it).
+// past_due and unpaid count: the customer can still pay them back to active.
 const LIVE_STATUSES = new Set(["active", "trialing", "past_due", "unpaid"]);
+// Statuses that already give Pro: checkout refuses to sell another.
+const PRO_STATUSES = new Set(["active", "trialing"]);
 const ALREADY_PRO =
-  "You already have Aerie Pro on this Google account. Reload the page to see it; manage or cancel it from the link in your Stripe receipt email.";
+  "You already have Aerie Pro on this Google account. Reload the page in a minute to see it.";
+// `code` lets the client show this text as-is (it must not be mistaken for a
+// sign-in error).
+const alreadyPro = (res) =>
+  res.status(409).json({ error: ALREADY_PRO, code: "already_pro" });
 
 const isPro = (d) =>
   Boolean(
@@ -175,7 +181,7 @@ exports.checkout = onRequest(
       // after a missed webhook and would then lock the user out of paying).
       const snap = await subDoc(email).get();
       if (snap.exists && snap.data().comp === true) {
-        res.status(409).json({ error: ALREADY_PRO });
+        alreadyPro(res);
         return;
       }
 
@@ -192,10 +198,29 @@ exports.checkout = onRequest(
           status: "all",
           limit: 20,
         });
-        if (subs.data.length) hadSubscription = true;
-        if (subs.data.some((s) => LIVE_STATUSES.has(s.status))) {
-          res.status(409).json({ error: ALREADY_PRO });
+        // incomplete_expired = the first payment never went through, so it
+        // was never a real subscription and doesn't use up the trial.
+        if (subs.data.some((s) => s.status !== "incomplete_expired"))
+          hadSubscription = true;
+        if (subs.data.some((s) => PRO_STATUSES.has(s.status))) {
+          alreadyPro(res);
           return;
+        }
+        // Payment failing on an existing subscription: send the user to pay
+        // that subscription's open invoice (Stripe's hosted page) instead of
+        // selling a second one. Paying it makes the subscription active
+        // again via the webhook. No open invoice -> nothing to pay, so the
+        // old subscription doesn't block a new checkout.
+        for (const s of subs.data) {
+          if (s.status !== "past_due" && s.status !== "unpaid") continue;
+          const full = await stripe.subscriptions.retrieve(s.id, {
+            expand: ["latest_invoice"],
+          });
+          const inv = full.latest_invoice;
+          if (inv && inv.status === "open" && inv.hosted_invoice_url) {
+            res.json({ url: inv.hosted_invoice_url });
+            return;
+          }
         }
       }
       // Reuse the customer for this email so repeat checkouts don't fan out
@@ -204,18 +229,25 @@ exports.checkout = onRequest(
         customers[0] || (await stripe.customers.create({ email }));
 
       // Two tabs (or a double click) can each open a Checkout page and both
-      // be paid. Expire this customer's still-open sessions so only the
-      // newest one can complete.
-      const open = await stripe.checkout.sessions.list({
-        customer: customer.id,
-        status: "open",
-        limit: 10,
-      });
-      for (const o of open.data) {
-        try {
-          await stripe.checkout.sessions.expire(o.id);
-        } catch (e) {
-          // already completed/expired in the meantime: nothing to do
+      // be paid. Expire the still-open sessions of every customer with this
+      // email so only the newest one can complete. If one completed in the
+      // meantime (expire fails), the user has just bought Pro: stop here.
+      for (const c of customers) {
+        const open = await stripe.checkout.sessions.list({
+          customer: c.id,
+          status: "open",
+          limit: 10,
+        });
+        for (const o of open.data) {
+          try {
+            await stripe.checkout.sessions.expire(o.id);
+          } catch (e) {
+            const now = await stripe.checkout.sessions.retrieve(o.id);
+            if (now.status === "complete") {
+              alreadyPro(res);
+              return;
+            }
+          }
         }
       }
 
