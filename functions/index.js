@@ -123,6 +123,13 @@ const subDoc = (email) => db.collection("subscriptions").doc(email);
 // Pro = a live Stripe subscription, or a hand-set `comp: true` on the doc
 // (complimentary/owner access). The webhook writes with merge and never
 // touches `comp`, so a comp grant survives any later Stripe status change.
+// Stripe statuses that mean "this subscription is still the customer's":
+// a new checkout must not create a second one alongside it. past_due and
+// unpaid are included because Stripe is still retrying that subscription.
+const LIVE_STATUSES = new Set(["active", "trialing", "past_due", "unpaid"]);
+const ALREADY_PRO =
+  "You already have Aerie Pro on this Google account. Reload the page to see it; manage or cancel it from the link in your Stripe receipt email.";
+
 const isPro = (d) =>
   Boolean(
     d && (d.status === "active" || d.status === "trialing" || d.comp === true)
@@ -163,17 +170,64 @@ exports.checkout = onRequest(
       const email = await verifiedEmail(body.googleToken);
       const stripe = new Stripe(STRIPE_SECRET_KEY.value());
 
+      // Complimentary Pro: nothing to sell. Live subscriptions are checked in
+      // Stripe below (not from the Firestore mirror, which could be stale
+      // after a missed webhook and would then lock the user out of paying).
+      const snap = await subDoc(email).get();
+      if (snap.exists && snap.data().comp === true) {
+        res.status(409).json({ error: ALREADY_PRO });
+        return;
+      }
+
+      // Every Stripe customer with this email (a past double checkout or a
+      // hand-made customer can leave more than one).
+      const customers = (await stripe.customers.list({ email, limit: 10 }))
+        .data;
+      // Check Stripe itself too: the webhook may not have landed yet (user
+      // paid a minute ago in another tab).
+      let hadSubscription = false;
+      for (const c of customers) {
+        const subs = await stripe.subscriptions.list({
+          customer: c.id,
+          status: "all",
+          limit: 20,
+        });
+        if (subs.data.length) hadSubscription = true;
+        if (subs.data.some((s) => LIVE_STATUSES.has(s.status))) {
+          res.status(409).json({ error: ALREADY_PRO });
+          return;
+        }
+      }
       // Reuse the customer for this email so repeat checkouts don't fan out
       // into duplicate Stripe customers.
-      const found = await stripe.customers.list({ email, limit: 1 });
       const customer =
-        found.data[0] || (await stripe.customers.create({ email }));
+        customers[0] || (await stripe.customers.create({ email }));
+
+      // Two tabs (or a double click) can each open a Checkout page and both
+      // be paid. Expire this customer's still-open sessions so only the
+      // newest one can complete.
+      const open = await stripe.checkout.sessions.list({
+        customer: customer.id,
+        status: "open",
+        limit: 10,
+      });
+      for (const o of open.data) {
+        try {
+          await stripe.checkout.sessions.expire(o.id);
+        } catch (e) {
+          // already completed/expired in the meantime: nothing to do
+        }
+      }
 
       // The trial is an annual-plan incentive only. Monthly bills from day
       // one — a free week on a month-to-month plan gives away a quarter of
       // the first billing period for a subscription that can leave anyway.
+      // And it is a FIRST-subscription incentive: anyone who ever had a
+      // subscription under this email (cancelled included) pays from day one,
+      // so cancel-and-resubscribe can't chain free weeks.
       const subscriptionData = { metadata: { email, plan } };
-      if (plan === "annual") subscriptionData.trial_period_days = TRIAL_DAYS;
+      if (plan === "annual" && !hadSubscription)
+        subscriptionData.trial_period_days = TRIAL_DAYS;
 
       const session = await stripe.checkout.sessions.create({
         mode: "subscription",
@@ -516,7 +570,30 @@ exports.stripeWebhook = onRequest(
       // onto each item; keep reading both so this survives either shape.
       const periodEnd =
         sub.current_period_end || (item && item.current_period_end) || null;
-      await subDoc(String(email).toLowerCase()).set(
+      const ref = subDoc(String(email).toLowerCase());
+      // One email can own two subscriptions (e.g. an old cancelled one and a
+      // new active one). An event about the OTHER subscription must not
+      // overwrite a live one: if the stored subscription differs from this
+      // one and this one is not live, keep the stored one while Stripe says
+      // it is still live.
+      if (!LIVE_STATUSES.has(sub.status)) {
+        const cur = await ref.get();
+        const storedId = cur.exists ? cur.data().subscriptionId : null;
+        if (storedId && storedId !== sub.id) {
+          let stored = null;
+          try {
+            stored = await stripe.subscriptions.retrieve(storedId);
+          } catch (e) {
+            // Stored id no longer exists in Stripe: nothing live to protect.
+            if (!(e && e.code === "resource_missing")) throw e;
+          }
+          if (stored && LIVE_STATUSES.has(stored.status)) {
+            console.log("kept live subscription", storedId, "over", sub.id);
+            return;
+          }
+        }
+      }
+      await ref.set(
         {
           status: sub.status,
           plan,
