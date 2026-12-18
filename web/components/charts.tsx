@@ -1,6 +1,14 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import {
+  clean,
+  compact,
+  computeYScale,
+  xLabelCount,
+  xLabelIndices,
+  yPixel,
+} from "@/lib/chart-scale";
 
 // ── shared helpers ──────────────────────────────────────────────────────────
 
@@ -20,20 +28,9 @@ function pct(curr: number, prev: number): string | null {
   return `${r > 0 ? "+" : ""}${r}%`;
 }
 
-// Round a max up to a "nice" axis bound (1/2/5 × 10^n) so gridlines read cleanly.
-function niceCeil(v: number) {
-  if (v <= 0) return 1;
-  const pow = Math.pow(10, Math.floor(Math.log10(v)));
-  const n = v / pow;
-  const step = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10;
-  return step * pow;
-}
-
-export function compact(n: number) {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M";
-  if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
-  return String(Math.round(n));
-}
+// Short axis/marker label (950, 1.2k, 3.4M). Re-exported from the pure scale
+// module so the axis and its unit tests agree on labels.
+export { compact };
 
 // Aerie stores dates as YYYYMMDD (GA4 daily) or YYYY-MM (signups by month).
 function defaultFmt(d: string) {
@@ -70,6 +67,11 @@ function useWidth<T extends HTMLElement>() {
   return [ref, w] as const;
 }
 
+// Tooltip number: the real value (never the clipped one); NaN/Infinity -> 0.
+function shown(v: number) {
+  return (Number.isFinite(v) ? v : 0).toLocaleString();
+}
+
 function smoothPath(pts: [number, number][]) {
   if (pts.length === 0) return "";
   if (pts.length === 1) return `M${pts[0][0]},${pts[0][1]}`;
@@ -103,7 +105,10 @@ export function TimeSeriesChart({
   const [hover, setHover] = useState<number | null>(null);
   const gid = useId().replace(/[:]/g, "");
 
-  const hasCompare = !!compare && compare.some((d) => d.value > 0);
+  const n = data.length;
+  // Only the part of `compare` that lines up with `data` is drawn or scaled.
+  const cmp = (compare ?? []).slice(0, n);
+  const hasCompare = cmp.some((d) => clean(d.value) > 0);
 
   const padL = 36;
   const padR = 12;
@@ -111,56 +116,82 @@ export function TimeSeriesChart({
   const padB = 22;
   const iw = Math.max(1, w - padL - padR);
   const ih = Math.max(1, height - padT - padB);
-  const n = data.length;
 
-  const rawMax = Math.max(
-    1,
-    ...data.map((d) => d.value),
-    ...(hasCompare ? compare!.map((d) => d.value) : [])
+  // Scale from the current series; the compare line only widens it when it is
+  // not a spike, otherwise its spike is clipped and labelled (see
+  // lib/chart-scale.ts for the thresholds).
+  const scale = computeYScale(
+    data.map((d) => d.value),
+    hasCompare ? cmp.map((d) => d.value) : undefined
   );
-  const max = niceCeil(rawMax);
+  const max = scale.max;
+  const ticks = scale.ticks;
 
   const px = (i: number) =>
     padL + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw);
-  const py = (v: number) => padT + ih - (v / max) * ih;
+  const py = (v: number) => yPixel(v, max, padT, ih);
 
   const pts: [number, number][] = data.map((d, i) => [px(i), py(d.value)]);
   const line = smoothPath(pts);
   const area =
-    pts.length > 0
+    pts.length > 1
       ? `${line} L${pts[pts.length - 1][0]},${padT + ih} L${pts[0][0]},${
           padT + ih
         } Z`
       : "";
 
   const comparePts: [number, number][] = hasCompare
-    ? compare!.slice(0, n).map((d, i) => [px(i), py(d.value)])
+    ? cmp.map((d, i) => [px(i), py(d.value)])
     : [];
   const compareLine = smoothPath(comparePts);
 
-  // three gridlines: 0, half, full — drop the midline when its rounded label
-  // would duplicate a neighbor (tiny maxima like 1 signup/day)
-  const mid = max / 2;
-  const ticks =
-    compact(mid) === compact(max) || compact(mid) === compact(0)
-      ? [0, max]
-      : [0, mid, max];
+  // Fewer x labels on narrow screens so dates never overlap.
+  const labelIdx = new Set(xLabelIndices(n, xLabelCount(iw, n)));
 
-  // up to 5 evenly spaced x labels
-  const labelIdx = new Set<number>();
-  if (n > 0) {
-    const steps = Math.min(4, n - 1);
-    for (let s = 0; s <= steps; s++) {
-      labelIdx.add(steps === 0 ? 0 : Math.round((s / steps) * (n - 1)));
-    }
-  }
-
-  function onMove(e: React.MouseEvent) {
+  // Pointer events cover mouse, pen and touch. On touch, a tap or a sideways
+  // drag scrubs the chart (touch-action: pan-y keeps vertical page scroll),
+  // and the tooltip stays until the next tap outside the chart.
+  function hoverAt(clientX: number) {
     if (!ref.current || n === 0) return;
     const rect = ref.current.getBoundingClientRect();
-    const relX = e.clientX - rect.left - padL;
-    const i = Math.max(0, Math.min(n - 1, Math.round((relX / iw) * (n - 1))));
+    const relX = clientX - rect.left - padL;
+    const i =
+      n === 1
+        ? 0
+        : Math.max(0, Math.min(n - 1, Math.round((relX / iw) * (n - 1))));
     setHover(i);
+  }
+
+  useEffect(() => {
+    if (hover === null) return;
+    function onDown(e: PointerEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setHover(null);
+    }
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [hover, ref]);
+
+  // Data can shrink (range toggle) while a tooltip is open.
+  const hv = hover !== null && hover < n ? hover : null;
+  const hoverCmp = hv !== null && hasCompare ? cmp[hv] : undefined;
+
+  // Tooltip placement: anchored left/centre/right by position so it never
+  // runs off a 360px screen; above the higher dot, or below it near the top.
+  const tipH = hoverCmp ? 56 : 40;
+  let tipStyle: React.CSSProperties = {};
+  if (hv !== null) {
+    const x = px(hv);
+    const yTop = Math.min(
+      py(data[hv].value),
+      hoverCmp ? py(hoverCmp.value) : Infinity
+    );
+    const top = yTop - tipH - 10 >= 0 ? yTop - tipH - 10 : yTop + 12;
+    tipStyle =
+      x < w * 0.3
+        ? { left: Math.max(0, x - 12), top }
+        : x > w * 0.7
+        ? { right: Math.max(0, w - x - 12), top }
+        : { left: x, top, transform: "translateX(-50%)" };
   }
 
   return (
@@ -169,9 +200,13 @@ export function TimeSeriesChart({
         <svg
           width={w}
           height={height}
-          onMouseMove={onMove}
-          onMouseLeave={() => setHover(null)}
-          className="block"
+          onPointerMove={(e) => hoverAt(e.clientX)}
+          onPointerDown={(e) => hoverAt(e.clientX)}
+          onPointerLeave={(e) => {
+            if (e.pointerType === "mouse") setHover(null);
+          }}
+          className="block select-none"
+          style={{ touchAction: "pan-y" }}
         >
           <defs>
             <linearGradient id={`g-${gid}`} x1="0" y1="0" x2="0" y2="1">
@@ -182,7 +217,7 @@ export function TimeSeriesChart({
 
           {/* gridlines + y labels */}
           {ticks.map((t, i) => {
-            const y = py(t);
+            const y = padT + ih - (t / max) * ih;
             return (
               <g key={i}>
                 <line
@@ -233,8 +268,34 @@ export function TimeSeriesChart({
             />
           )}
 
-          {/* last-point marker when not hovering */}
-          {hover === null && n > 1 && (
+          {/* points above the axis top: drawn at the edge, labelled with the
+              real value so nothing is hidden silently */}
+          {scale.clipped.map((c) => {
+            const x = Math.min(Math.max(px(c.index), padL + 14), w - padR - 14);
+            const color = c.series === "current" ? ACCENT : COMPARE;
+            // drop below the built-in legend when they would collide
+            const y = padT + 9 + (legend && hasCompare && x > w - 170 ? 8 : 0);
+            return (
+              <text
+                key={`${c.series}-${c.index}`}
+                x={x}
+                y={y}
+                textAnchor="middle"
+                fontSize={9.5}
+                fontFamily={AXIS_FONT}
+                fill={color}
+                stroke="#1c1916"
+                strokeWidth={3}
+                paintOrder="stroke"
+                pointerEvents="none"
+              >
+                {`↑${compact(c.value)}`}
+              </text>
+            );
+          })}
+
+          {/* last-point marker when not hovering (also the only mark for n=1) */}
+          {hv === null && n > 0 && (
             <circle
               cx={px(n - 1)}
               cy={py(data[n - 1].value)}
@@ -252,7 +313,9 @@ export function TimeSeriesChart({
                 key={i}
                 x={px(i)}
                 y={height - 6}
-                textAnchor={i === 0 ? "start" : i === n - 1 ? "end" : "middle"}
+                textAnchor={
+                  n === 1 ? "middle" : i === 0 ? "start" : i === n - 1 ? "end" : "middle"
+                }
                 fontSize={10.5}
                 fontFamily={AXIS_FONT}
                 fill={FAINT}
@@ -263,21 +326,21 @@ export function TimeSeriesChart({
           )}
 
           {/* hover crosshair + dot */}
-          {hover !== null && (
+          {hv !== null && (
             <g>
               <line
-                x1={px(hover)}
-                x2={px(hover)}
+                x1={px(hv)}
+                x2={px(hv)}
                 y1={padT}
                 y2={padT + ih}
                 stroke={ACCENT}
                 strokeWidth={1}
                 strokeOpacity={0.5}
               />
-              {hasCompare && compare![hover] && (
+              {hoverCmp && (
                 <circle
-                  cx={px(hover)}
-                  cy={py(compare![hover].value)}
+                  cx={px(hv)}
+                  cy={py(hoverCmp.value)}
                   r={3}
                   fill={COMPARE}
                   stroke="#1c1916"
@@ -285,8 +348,8 @@ export function TimeSeriesChart({
                 />
               )}
               <circle
-                cx={px(hover)}
-                cy={py(data[hover].value)}
+                cx={px(hv)}
+                cy={py(data[hv].value)}
                 r={4}
                 fill={ACCENT}
                 stroke="#1c1916"
@@ -314,26 +377,23 @@ export function TimeSeriesChart({
         </div>
       )}
 
-      {/* tooltip */}
-      {hover !== null && w > 0 && (
+      {/* tooltip — always the real values, even for clipped points */}
+      {hv !== null && w > 0 && (
         <div
-          className="pointer-events-none absolute z-10 -translate-x-1/2 whitespace-nowrap rounded-md border border-line bg-panel2 px-2 py-1 text-[11px] shadow-lg"
-          style={{
-            left: Math.min(Math.max(px(hover), 46), w - 46),
-            top: Math.max(0, py(data[hover].value) - (hasCompare ? 60 : 44)),
-          }}
+          className="pointer-events-none absolute z-10 max-w-[calc(100%-8px)] whitespace-nowrap rounded-md border border-line bg-panel2 px-2 py-1 text-[11px] shadow-lg"
+          style={tipStyle}
         >
-          <div className="font-medium text-ink">{format(data[hover].date)}</div>
+          <div className="font-medium text-ink">{format(data[hv].date)}</div>
           <div className="text-accent">
-            {data[hover].value.toLocaleString()}
+            {shown(data[hv].value)}
           </div>
-          {hasCompare && compare![hover] && (
+          {hoverCmp && (
             <div className="mt-0.5 flex items-center gap-1.5 text-faint">
               <span style={{ color: COMPARE }}>
-                {compare![hover].value.toLocaleString()}
+                {shown(hoverCmp.value)}
               </span>
               {(() => {
-                const p = pct(data[hover].value, compare![hover].value);
+                const p = pct(clean(data[hv].value), clean(hoverCmp.value));
                 return p ? <DeltaTag text={p} /> : null;
               })()}
             </div>
@@ -365,10 +425,13 @@ export function SeriesSummary({
   format?: (d: string) => string;
 }) {
   if (data.length === 0) return null;
-  const total = data.reduce((s, d) => s + d.value, 0);
-  const peak = data.reduce((m, d) => (d.value > m.value ? d : m), data[0]);
+  const total = data.reduce((s, d) => s + clean(d.value), 0);
+  const peak = data.reduce(
+    (m, d) => (clean(d.value) > clean(m.value) ? d : m),
+    data[0]
+  );
   const avg = Math.round(total / data.length);
-  const prevTotal = compare?.reduce((s, d) => s + d.value, 0);
+  const prevTotal = compare?.reduce((s, d) => s + clean(d.value), 0);
   const delta =
     prevTotal !== undefined ? pct(total, prevTotal) : null;
   return (
@@ -381,7 +444,7 @@ export function SeriesSummary({
       />
       <Chip
         label="Peak / day"
-        value={peak.value.toLocaleString()}
+        value={clean(peak.value).toLocaleString()}
         sub={format(peak.date)}
       />
       <Chip label="Avg / day" value={avg.toLocaleString()} />
@@ -455,11 +518,19 @@ export function Sparkline({
   const gid = useId().replace(/[:]/g, "");
   const W = 100;
   const n = data.length;
-  const max = Math.max(1, ...data);
-  const pts: [number, number][] = data.map((v, i) => [
-    n <= 1 ? W / 2 : (i / (n - 1)) * W,
-    height - 2 - (v / max) * (height - 4),
-  ]);
+  // Same robust top as the big chart (a single launch-day spike no longer
+  // flattens the other 27 days; it just reaches the top edge), no headroom
+  // games for tiny projects: max 1-5 stays exact so 0/1/2 days show shape,
+  // and any nonzero day sits at least 1.5 units off the floor.
+  const max = computeYScale(data).max;
+  // A single point is drawn as a flat segment so it is still visible.
+  const pts: [number, number][] =
+    n === 1
+      ? [
+          [0, yPixel(data[0], max, 2, height - 4)],
+          [W, yPixel(data[0], max, 2, height - 4)],
+        ]
+      : data.map((v, i) => [(i / (n - 1)) * W, yPixel(v, max, 2, height - 4)]);
   const line = smoothPath(pts);
   const area =
     pts.length > 0
