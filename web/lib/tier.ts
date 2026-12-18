@@ -78,9 +78,10 @@ export async function startCheckout(
   if (!d.url) {
     // The backend's token errors are accurate but unhelpful to a user — the
     // usual cause is simply the cached Google token ageing out after an hour.
+    // Coded errors (e.g. already_pro) are written for the user: show as-is.
     const raw = String(d.error || "");
     throw new Error(
-      /token|audience|email/i.test(raw)
+      !d.code && r.status !== 409 && /token|audience|email/i.test(raw)
         ? "Session expired — reconnect your Google account and try again."
         : raw || "Could not start checkout"
     );
