@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ToolShell } from "@/components/tools/shared";
+import { ToolShell, faqFromJsonLd } from "@/components/tools/shared";
 import Calculator from "./Calculator";
 import { serializeJsonLd } from "@/lib/jsonld";
 
@@ -81,6 +81,7 @@ export default function Page() {
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(JSON_LD) }}
       />
       <ToolShell
+        faq={faqFromJsonLd(JSON_LD)}
         current="firebase-pricing-calculator"
         eyebrow="Free · no signup · runs entirely in your browser"
         title="Firebase Pricing Calculator"

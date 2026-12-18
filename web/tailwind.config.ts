@@ -16,7 +16,7 @@ const config: Config = {
         line3: "#3a342d", // modal / logo borders
         ink: "#f5f0e8",
         muted: "#b3a89b",
-        faint: "#7d7469",
+        faint: "#8a8176", // 4.5:1 on paper (was #7d7469, 3.8:1 — failed WCAG AA for small text)
         fainter: "#5f584f",
         accent: "#d97757", // terracotta — the single accent
         "accent-dim": "#b45a3a",

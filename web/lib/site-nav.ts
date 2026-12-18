@@ -118,6 +118,8 @@ const STATIC_POSTS: Post[] = [
     published: "2026-07-24",
     publishedLabel: "24 July 2026",
     readingMinutes: 5,
+    updated: "2026-12-18",
+    updatedLabel: "18 December 2026",
   },
   {
     href: "/blog/firebase-spark-vs-blaze/",
@@ -127,6 +129,8 @@ const STATIC_POSTS: Post[] = [
     published: "2026-07-24",
     publishedLabel: "24 July 2026",
     readingMinutes: 6,
+    updated: "2026-12-18",
+    updatedLabel: "18 December 2026",
   },
   {
     href: "/blog/monitor-multiple-firebase-projects/",

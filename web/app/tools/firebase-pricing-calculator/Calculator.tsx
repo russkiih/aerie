@@ -141,7 +141,7 @@ export default function Calculator() {
             <span className="text-[13px] font-semibold text-ink">Firestore</span>
             <RegionToggle value={region} onChange={setRegion} />
           </div>
-          <p className="mt-2 text-[11.5px] leading-relaxed text-fainter">
+          <p className="mt-2 text-[11.5px] leading-relaxed text-faint">
             Region changes the rate, not the volume — see the{" "}
             <Link
               href="/tools/firestore-cost-estimator/"
@@ -169,7 +169,7 @@ export default function Calculator() {
 
         <Card className="p-5">
           <span className="text-[13px] font-semibold text-ink">Cloud Functions</span>
-          <p className="mt-1.5 text-[11.5px] leading-relaxed text-fainter">
+          <p className="mt-1.5 text-[11.5px] leading-relaxed text-faint">
             Invocations only — Google hasn&apos;t published a per-GB-second or
             per-vCPU-second Blaze rate in the source this tool cites, so
             compute time isn&apos;t priced here.

@@ -3,6 +3,7 @@ import { Logo } from "@/components/ui";
 import { SiteFooter } from "@/components/SiteFooter";
 import { POSTS, TOOLS, GITHUB_URL, type Post } from "@/lib/site-nav";
 import { serializeJsonLd } from "@/lib/jsonld";
+import { CoverImage } from "@/components/blog/CoverImage";
 
 // Shared shell for /blog and /blog/*. Every post uses PostLayout so the
 // header, prose rhythm, schema and footer can only be defined once.
@@ -10,21 +11,21 @@ import { serializeJsonLd } from "@/lib/jsonld";
 export function BlogHeader() {
   return (
     <header className="flex items-center justify-between gap-3">
-      <Link href="/" className="flex items-center gap-[13px]">
+      <Link href="/" className="flex min-w-0 items-center gap-[13px]">
         <Logo />
-        <div className="leading-none">
+        <div className="min-w-0 leading-none">
           <div className="text-[17px] font-semibold tracking-[-.015em] text-ink">
             Aerie
           </div>
-          <div className="mt-[3px] font-mono text-[10.5px] font-medium tracking-[.03em] text-faint">
+          <div className="mt-[3px] hidden font-mono text-[10.5px] font-medium tracking-[.03em] text-faint min-[420px]:block">
             open source · your Firebase estate
           </div>
         </div>
       </Link>
-      <div className="flex items-center gap-[9px]">
+      <div className="flex shrink-0 items-center gap-[9px]">
         <Link
           href="/blog/"
-          className="rounded-[10px] border border-line bg-panel px-[13px] py-2 text-xs font-medium text-muted transition-colors hover:border-[#4a4239] hover:text-ink"
+          className="inline-flex min-h-[40px] items-center whitespace-nowrap rounded-[10px] border border-line bg-panel px-[13px] py-2 text-xs font-medium text-muted transition-colors hover:border-[#4a4239] hover:text-ink"
         >
           All posts
         </Link>
@@ -32,7 +33,7 @@ export function BlogHeader() {
           href={GITHUB_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className="rounded-[10px] border border-line bg-panel px-[13px] py-2 text-xs font-medium text-muted transition-colors hover:border-[#4a4239] hover:text-ink"
+          className="inline-flex min-h-[40px] items-center whitespace-nowrap rounded-[10px] border border-line bg-panel px-[13px] py-2 text-xs font-medium text-muted transition-colors hover:border-[#4a4239] hover:text-ink"
         >
           GitHub ↗
         </a>
@@ -100,7 +101,7 @@ export function Note({
           href={source.href}
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-3 inline-block text-[12.5px] text-faint underline decoration-line3 underline-offset-4 hover:text-muted"
+          className="mt-1 inline-block py-2.5 text-[12.5px] text-faint underline decoration-line3 underline-offset-4 hover:text-muted"
         >
           {source.label} ↗
         </a>
@@ -120,7 +121,7 @@ export function ToolCallout({ href }: { href: string }) {
       </div>
       <Link
         href={tool.href}
-        className="mt-2 block text-[16px] font-semibold text-ink hover:underline"
+        className="mt-0.5 block py-2 text-[16px] font-semibold text-ink hover:underline"
       >
         {tool.label} →
       </Link>
@@ -136,7 +137,7 @@ function OtherPosts({ current }: { current: string }) {
   if (!others.length) return null;
   return (
     <section className="mt-16 border-t border-line pt-8">
-      <div className="text-[11px] font-semibold uppercase tracking-[.1em] text-fainter">
+      <div className="text-[11px] font-semibold uppercase tracking-[.1em] text-faint">
         Keep reading
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -231,17 +232,7 @@ export function PostLayout({
           {post.blurb}
         </p>
         {post.coverImage ? (
-          // Plain <img>: the site is a static export with unoptimized images.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={post.coverImage}
-            alt={post.label}
-            width={1200}
-            height={630}
-            loading="eager"
-            decoding="async"
-            className="mt-8 block aspect-[1200/630] h-auto w-full rounded-[13px] border border-line bg-panel object-cover"
-          />
+          <CoverImage src={post.coverImage} alt={post.label} />
         ) : null}
         <div className="mt-10 border-t border-line pt-2">{children}</div>
       </article>

@@ -10,8 +10,21 @@ import { FIRESTORE, usd } from "@/lib/firebase-pricing";
  *  garbage ("abc"), and negative input all collapse to 0 — the one rule
  *  every tool on this page must never break is "no NaN on screen." */
 export function parseNum(raw: string): number {
-  const n = parseFloat(raw);
-  if (!isFinite(n) || isNaN(n) || n < 0) return 0;
+  // Inputs are type="text" (inputMode="decimal") so people can type or paste
+  // "1,000,000" or "2 500 000" — a type="number" field silently turns those
+  // into "" and the estimate drops to $0. Strip grouping, accept a lone
+  // decimal comma ("1,5"), reject everything else.
+  let s = raw.trim().replace(/[\s_'\u00a0]/g, "");
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, "");
+  // Dot grouping ("1.000.000", "1.000.000,5"): two or more dot groups of
+  // exactly 3 digits can only be thousands separators. A single "1.000"
+  // stays a decimal (ambiguous, and 1.000 is valid as written).
+  else if (/^\d{1,3}(\.\d{3}){2,}(,\d+)?$/.test(s))
+    s = s.replace(/\./g, "").replace(",", ".");
+  else if (/^\d*,\d+$/.test(s)) s = s.replace(",", ".");
+  if (!/^(\d+\.?\d*|\.\d+)(e\d+)?$/i.test(s)) return 0;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0) return 0;
   return n;
 }
 
@@ -37,9 +50,9 @@ export function NumberField({
       </span>
       <div className="mt-2 flex items-center gap-2 rounded-[10px] border border-line bg-inset px-3 py-3 focus-within:border-accent">
         <input
-          type="number"
+          type="text"
           inputMode="decimal"
-          min={0}
+          autoComplete="off"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
@@ -52,7 +65,7 @@ export function NumberField({
         )}
       </div>
       {hint && (
-        <span className="mt-1.5 block text-[11px] leading-relaxed text-fainter">
+        <span className="mt-1.5 block text-[11px] leading-relaxed text-faint">
           {hint}
         </span>
       )}

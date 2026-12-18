@@ -79,15 +79,19 @@ export default function Page() {
         once you&apos;re syncing anything with images or documents attached.
       </P>
 
-      <H2>Cloud Storage: the quietest of the quotas</H2>
+      <H2>Cloud Storage: the second thing that is Blaze-only</H2>
       <P>
+        Google&apos;s pricing page now lists Cloud Storage as not applicable
+        on Spark: a storage bucket, like a Cloud Function, needs Blaze. The
+        no-cost allowance moved to Blaze with it —{" "}
         {FREE_TIER.storage.storedGB} GB stored,{" "}
         {FREE_TIER.storage.downloadedGBPerMonth} GB downloaded a month,{" "}
         {FREE_TIER.storage.uploadOpsPerMonth.toLocaleString()} upload
         operations and {FREE_TIER.storage.downloadOpsPerMonth.toLocaleString()}{" "}
-        download operations a month. For most small projects this is the
-        limit you never think about, because file storage volume tends to
-        grow slower than database reads.
+        download operations a month, for buckets in us-central1, us-west1 or
+        us-east1. So if your app lets users upload an avatar or a photo,
+        that alone puts the project on Blaze, even though a small app will
+        rarely pay anything for it.
       </P>
 
       <H2>Hosting: the one people actually hit, usually with images</H2>
@@ -116,7 +120,7 @@ export default function Page() {
         {FREE_TIER.firestore.readsPerDay.toLocaleString()} reads a day, the same 1 GiB storage, the same everything
         listed above, for free. Blaze only bills for usage past those free
         quotas. The plan you&apos;re on doesn&apos;t change your free tier;
-        it changes whether Cloud Functions exist and whether going over the
+        it changes whether Cloud Functions and Cloud Storage exist and whether going over the
         free tier fails a request or gets billed for.
       </P>
       <P>

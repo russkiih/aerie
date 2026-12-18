@@ -6,6 +6,22 @@ import { SiteFooter } from "@/components/SiteFooter";
 import Link from "next/link";
 import { Logo } from "@/components/ui";
 import { VERIFIED_ON, PRICING_SOURCE } from "@/lib/firebase-pricing";
+import { FaqSection, type FaqItem } from "@/components/compare/shared";
+
+/** Pull the visible FAQ out of a page's JSON-LD graph, so the questions on
+ *  screen and the FAQPage markup can never drift apart (Google requires
+ *  FAQPage markup to match text the visitor can see). */
+export function faqFromJsonLd(ld: { "@graph": readonly object[] }): FaqItem[] {
+  const page = ld["@graph"].find(
+    (n) => (n as { "@type"?: string })["@type"] === "FAQPage"
+  ) as
+    | { mainEntity: { name: string; acceptedAnswer: { text: string } }[] }
+    | undefined;
+  return (page?.mainEntity ?? []).map((q) => ({
+    q: q.name,
+    a: q.acceptedAnswer.text,
+  }));
+}
 
 const GITHUB_URL = "https://github.com/russkiih/aerie";
 
@@ -32,20 +48,20 @@ export type ToolSlug = (typeof TOOLS)[number]["slug"];
 function ToolNav() {
   return (
     <header className="flex items-center justify-between gap-3">
-      <Link href="/" className="flex items-center gap-[13px]">
+      <Link href="/" className="flex min-w-0 items-center gap-[13px]">
         <Logo />
-        <div className="leading-none">
+        <div className="min-w-0 leading-none">
           <div className="text-[15px] font-semibold tracking-[-.015em] text-ink">
             Aerie
           </div>
-          <div className="mt-[3px] font-mono text-[10px] font-medium tracking-[.03em] text-faint">
+          <div className="mt-[3px] truncate font-mono text-[10.5px] font-medium tracking-[.03em] text-faint">
             free Firebase cost tools
           </div>
         </div>
       </Link>
       <Link
         href="/"
-        className="rounded-[10px] border border-line bg-panel px-[13px] py-2 text-xs font-medium text-muted transition-colors hover:border-[#4a4239] hover:bg-[#282420] hover:text-ink"
+        className="inline-flex min-h-[40px] items-center whitespace-nowrap rounded-[10px] border border-line bg-panel px-[13px] py-2 text-xs font-medium text-muted transition-colors hover:border-[#4a4239] hover:bg-[#282420] hover:text-ink"
       >
         Open Aerie ↗
       </Link>
@@ -55,7 +71,7 @@ function ToolNav() {
 
 function SourceNote() {
   return (
-    <p className="mt-8 text-[11.5px] leading-relaxed text-fainter">
+    <p className="mt-8 text-[11.5px] leading-relaxed text-faint">
       Rates verified {VERIFIED_ON} against{" "}
       <a
         href={PRICING_SOURCE}
@@ -121,12 +137,14 @@ export function ToolShell({
   eyebrow,
   title,
   intro,
+  faq,
   children,
 }: {
   current: ToolSlug;
   eyebrow: string;
   title: string;
   intro: string;
+  faq?: FaqItem[];
   children: React.ReactNode;
 }) {
   return (
@@ -149,6 +167,7 @@ export function ToolShell({
       <div className="mt-10">{children}</div>
 
       <SourceNote />
+      {faq?.length ? <FaqSection items={faq} /> : null}
       <AerieCta />
       <CrossLinks current={current} />
 

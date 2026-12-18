@@ -1,7 +1,7 @@
 // Firebase / Google Cloud pricing constants — the single source of truth for
 // every free tool under /tools.
 //
-// VERIFIED 2026-07-24 against Google's own documentation:
+// VERIFIED 2026-12-18 against Google's own documentation:
 //   - Free (Spark) quotas ......... https://firebase.google.com/pricing
 //   - Firestore nam5 rates ........ https://firebase.google.com/docs/firestore/billing-example
 //   - Firestore us-central1 ....... https://cloud.google.com/firestore/pricing
@@ -14,7 +14,7 @@
 // 2. When you update a rate, move VERIFIED_ON. Every tool renders that date,
 //    so a stale file is visible to the reader rather than silently rotting.
 
-export const VERIFIED_ON = "2026-07-24";
+export const VERIFIED_ON = "2026-12-18";
 export const PRICING_SOURCE = "https://firebase.google.com/pricing";
 
 /** Firestore is ~2x more expensive multi-region than single-region. Most
@@ -34,16 +34,19 @@ export const FIRESTORE = {
     readsPer100k: 0.03,
     writesPer100k: 0.09,
     deletesPer100k: 0.01,
-    // Google publishes single-region storage at half the multi-region rate,
-    // consistent with the per-operation ratio.
-    storagePerGiBMonth: 0.09,
+    // cloud.google.com/firestore/pricing lists Iowa stored data at
+    // $0.000205479 per GiB-hour = $0.15 per GiB-month. Storage is NOT half
+    // the nam5 rate ($0.18) — only reads, writes and deletes are exactly 2x.
+    storagePerGiBMonth: 0.15,
   },
 } as const satisfies Record<FirestoreRegion, Record<string, unknown>>;
 
 /** Network egress, charged the same across Firestore and Functions. */
 export const EGRESS_PER_GIB = 0.12;
 
-/** Free quotas on the Spark plan. Firestore's are per DAY; the rest monthly. */
+/** Free quotas. Firestore's are per DAY; the rest monthly. Everything here is
+ *  a Spark allowance (also kept on Blaze) EXCEPT the entries marked
+ *  `availableOnSpark: false`, which are Blaze-only no-cost quotas. */
 export const FREE_TIER = {
   firestore: {
     readsPerDay: 50_000,
@@ -58,6 +61,10 @@ export const FREE_TIER = {
     simultaneousConnections: 100,
   },
   storage: {
+    // firebase.google.com/pricing lists Cloud Storage as "Not applicable" on
+    // Spark: a bucket needs Blaze. These are Blaze no-cost quotas, and only
+    // for buckets in us-central1, us-west1 or us-east1.
+    availableOnSpark: false,
     storedGB: 5,
     downloadedGBPerMonth: 100,
     uploadOpsPerMonth: 5_000,

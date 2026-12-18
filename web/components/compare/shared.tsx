@@ -18,29 +18,29 @@ export const COMPARE_PAGES = [
 export function CompareHeader() {
   return (
     <header className="flex items-center justify-between gap-3">
-      <Link href="/" className="flex items-center gap-[13px]">
+      <Link href="/" className="flex min-w-0 items-center gap-[13px]">
         <Logo />
-        <div className="leading-none">
+        <div className="min-w-0 leading-none">
           <div className="text-[17px] font-semibold tracking-[-.015em] text-ink">
             Aerie
           </div>
-          <div className="mt-[3px] font-mono text-[10.5px] font-medium tracking-[.03em] text-faint">
+          <div className="mt-[3px] hidden font-mono text-[10.5px] font-medium tracking-[.03em] text-faint min-[420px]:block">
             open source · your Firebase estate
           </div>
         </div>
       </Link>
-      <div className="flex items-center gap-[9px]">
+      <div className="flex shrink-0 items-center gap-[9px]">
         <a
           href={GITHUB_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className="rounded-[10px] border border-line bg-panel px-[13px] py-2 text-xs font-medium text-muted transition-colors hover:border-[#4a4239] hover:bg-[#282420] hover:text-ink"
+          className="inline-flex min-h-[40px] items-center whitespace-nowrap rounded-[10px] border border-line bg-panel px-[13px] py-2 text-xs font-medium text-muted transition-colors hover:border-[#4a4239] hover:bg-[#282420] hover:text-ink"
         >
           GitHub ↗
         </a>
         <Link
           href="/"
-          className="rounded-[10px] bg-accent px-[13px] py-2 text-xs font-semibold text-paper transition-opacity hover:opacity-90"
+          className="inline-flex min-h-[40px] items-center whitespace-nowrap rounded-[10px] bg-accent px-[13px] py-2 text-xs font-semibold text-paper transition-opacity hover:opacity-90"
         >
           Open Aerie
         </Link>
@@ -67,7 +67,29 @@ export function CompareTable({
   rows: CompareRow[];
 }) {
   return (
-    <div className="mt-8 overflow-x-auto rounded-[15px] border border-line">
+    <>
+      {/* Phones: one card per attribute, both answers stacked — a 3-column
+          table at 360px hides the Aerie column behind a sideways scroll. */}
+      <div className="mt-8 divide-y divide-line2 rounded-[15px] border border-line sm:hidden">
+        {rows.map((r) => (
+          <div key={r.label} className="px-4 py-3.5">
+            <div className="text-[12px] font-semibold uppercase tracking-[.06em] text-faint">
+              {r.label}
+            </div>
+            <dl className="mt-2 space-y-2 text-[14px] leading-relaxed">
+              <div>
+                <dt className="font-semibold text-ink">{competitorName}</dt>
+                <dd className="text-muted">{r.competitor}</dd>
+              </div>
+              <div>
+                <dt className="font-semibold text-ink">Aerie</dt>
+                <dd className="text-muted">{r.aerie}</dd>
+              </div>
+            </dl>
+          </div>
+        ))}
+      </div>
+    <div className="mt-8 hidden overflow-x-auto rounded-[15px] border border-line sm:block">
       <table className="w-full min-w-[560px] border-collapse text-left text-[13.5px]">
         <thead>
           <tr className="border-b border-line bg-panel">
@@ -97,6 +119,7 @@ export function CompareTable({
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 
@@ -110,8 +133,8 @@ export function FaqSection({ items }: { items: FaqItem[] }) {
       </h2>
       <div className="mt-8 divide-y divide-line border-y border-line">
         {items.map(({ q, a }) => (
-          <details key={q} className="group py-5">
-            <summary className="flex cursor-pointer items-start justify-between gap-4 list-none text-[15.5px] font-semibold text-ink [&::-webkit-details-marker]:hidden">
+          <details key={q} className="group py-4">
+            <summary className="flex min-h-[40px] cursor-pointer items-start justify-between gap-4 list-none py-1 text-[15.5px] font-semibold text-ink [&::-webkit-details-marker]:hidden">
               {q}
               <span className="mt-1 shrink-0 text-[18px] font-normal text-faint transition-transform group-open:rotate-45">
                 +
@@ -158,7 +181,7 @@ export function CrossLinks({ currentSlug }: { currentSlug: string }) {
           <Link
             key={p.slug}
             href={`/compare/${p.slug}/`}
-            className="rounded-[10px] border border-line bg-panel px-4 py-2 text-[13px] font-medium text-muted transition-colors hover:border-[#4a4239] hover:text-ink"
+            className="inline-flex min-h-[40px] items-center rounded-[10px] border border-line bg-panel px-4 py-2 text-[13px] font-medium text-muted transition-colors hover:border-[#4a4239] hover:text-ink"
           >
             {p.name} vs Aerie →
           </Link>
