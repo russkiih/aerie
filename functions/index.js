@@ -225,13 +225,21 @@ exports.checkout = onRequest(
         alreadyPro(res);
         return;
       }
-      // Payment failing on an existing subscription: send the user to pay
+      // Payment failing (or first payment unfinished) on an existing
+      // subscription: send the user to pay
       // that subscription's open invoice (Stripe's hosted page) instead of
       // selling a second one. Paying it makes the subscription active again
       // via the webhook. No open invoice -> nothing to pay, so the old
       // subscription doesn't block a new checkout.
       for (const s of allSubs) {
-        if (s.status !== "past_due" && s.status !== "unpaid") continue;
+        // incomplete = first payment still processing or needing action
+        // (e.g. 3-D Secure); its open invoice is the way to finish it.
+        if (
+          s.status !== "past_due" &&
+          s.status !== "unpaid" &&
+          s.status !== "incomplete"
+        )
+          continue;
         const full = await stripe.subscriptions.retrieve(s.id, {
           expand: ["latest_invoice"],
         });
@@ -590,6 +598,19 @@ async function writeSub(stripe, email, sub) {
     if (stored && statusRank(stored.status) > statusRank(sub.status)) {
       console.log("kept subscription", storedId, "over", sub.id);
       return;
+    }
+  }
+  // The same customer can hold another, better subscription (e.g. after a
+  // double purchase the owner cancels the one we happen to store). Never
+  // record "not paid" while a sibling is paid or recoverable: write the best.
+  if (statusRank(sub.status) < 2 && sub.customer) {
+    const siblings = await stripe.subscriptions.list({
+      customer: String(sub.customer),
+      status: "all",
+      limit: 20,
+    });
+    for (const o of siblings.data) {
+      if (statusRank(o.status) > statusRank(sub.status)) sub = o;
     }
   }
   await ref.set(
