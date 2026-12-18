@@ -49,7 +49,7 @@ export default function Calculator() {
     <div className="space-y-6">
       <Card className="p-5">
         <span className="text-[13px] font-semibold text-ink">Daily volume</span>
-        <p className="mt-1.5 text-[11.5px] leading-relaxed text-fainter">
+        <p className="mt-1.5 text-[11.5px] leading-relaxed text-faint">
           Same volume, priced two ways — the free tier is subtracted once,
           identically, before either rate is applied.
         </p>

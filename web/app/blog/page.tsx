@@ -74,7 +74,7 @@ export default function BlogIndex() {
             </p>
             <Link
               href={p.href}
-              className="mt-3 inline-block text-[13px] font-semibold text-accent hover:underline"
+              className="mt-1.5 inline-flex min-h-[40px] items-center text-[13px] font-semibold text-accent hover:underline"
             >
               Read →
             </Link>

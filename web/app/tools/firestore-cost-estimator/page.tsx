@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ToolShell } from "@/components/tools/shared";
+import { ToolShell, faqFromJsonLd } from "@/components/tools/shared";
 import Calculator from "./Calculator";
 import { serializeJsonLd } from "@/lib/jsonld";
 
@@ -41,7 +41,7 @@ const JSON_LD = {
           name: "Why is nam5 Firestore more expensive than us-central1?",
           acceptedAnswer: {
             "@type": "Answer",
-            text: "nam5 replicates your data across multiple US regions for higher availability, and Google prices every read, write, delete and GiB of stored data at roughly double the single-region rate to cover that replication.",
+            text: "nam5 replicates your data across multiple US regions for higher availability, and Google prices every read, write and delete at exactly double the single-region rate to cover that replication. Stored data carries a smaller markup: $0.18 against $0.15 per GiB a month.",
           },
         },
         {
@@ -49,7 +49,7 @@ const JSON_LD = {
           name: "Is the multi-region markup always exactly 2x?",
           acceptedAnswer: {
             "@type": "Answer",
-            text: "Yes, at the rates this tool cites: nam5 reads, writes, deletes and storage are each priced at exactly double the equivalent us-central1 rate, so the ratio holds regardless of your usage volume.",
+            text: "For operations, yes: at the rates this tool cites, nam5 reads, writes and deletes are each priced at exactly double the equivalent us-central1 rate, so the ratio holds at any volume. Storage is the exception at about 1.2x ($0.18 vs $0.15 per GiB a month), which is why this tool compares operations only.",
           },
         },
         {
@@ -81,6 +81,7 @@ export default function Page() {
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(JSON_LD) }}
       />
       <ToolShell
+        faq={faqFromJsonLd(JSON_LD)}
         current="firestore-cost-estimator"
         eyebrow="Free · no signup · runs entirely in your browser"
         title="Firestore Cost Estimator"

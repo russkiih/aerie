@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ToolShell } from "@/components/tools/shared";
+import { ToolShell, faqFromJsonLd } from "@/components/tools/shared";
 import Calculator from "./Calculator";
 import { serializeJsonLd } from "@/lib/jsonld";
 
@@ -9,7 +9,7 @@ const URL = `${SITE}/tools/firebase-free-tier-checker/`;
 export const metadata: Metadata = {
   title: "Firebase Free Tier Limits Checker | Aerie",
   description:
-    "Check your current usage against every Firebase Spark free-tier limit — Firestore, Realtime DB, Storage, Hosting, Auth — and see which one you'll hit first.",
+    "Check your current usage against every Firebase Spark free-tier limit — Firestore, Realtime DB, Hosting, Auth — plus the Blaze-only services, and see which one you'll hit first.",
   alternates: { canonical: "/tools/firebase-free-tier-checker/" },
   openGraph: {
     type: "website",
@@ -30,7 +30,7 @@ const JSON_LD = {
       operatingSystem: "Web",
       url: URL,
       description:
-        "Checks entered usage against every Firebase Spark (free tier) limit across Firestore, Realtime Database, Cloud Storage, Hosting and Authentication, and reports which limit is closest to being exceeded.",
+        "Checks entered usage against every Firebase Spark (free tier) limit across Firestore, Realtime Database, Hosting and Authentication, flags the Blaze-only services (Cloud Functions, Cloud Storage), and reports which limit is closest to being exceeded.",
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
     },
     {
@@ -81,10 +81,11 @@ export default function Page() {
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(JSON_LD) }}
       />
       <ToolShell
+        faq={faqFromJsonLd(JSON_LD)}
         current="firebase-free-tier-checker"
         eyebrow="Free · no signup · runs entirely in your browser"
         title="Firebase Free Tier Limits Checker"
-        intro="Enter your current usage and see it checked against every Spark limit — Firestore, Realtime Database, Cloud Storage, Hosting, Authentication — so you know which one you'll blow first, before Google tells you."
+        intro="Enter your current usage and see it checked against every Spark limit — Firestore, Realtime Database, Hosting, Authentication — plus the two services Spark doesn't offer at all, so you know which one forces Blaze first, before Google tells you."
       >
         <Calculator />
       </ToolShell>

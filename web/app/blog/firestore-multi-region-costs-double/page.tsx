@@ -124,10 +124,12 @@ export default function Page() {
       </Note>
       <P>
         Divide one set by the other and every operation comes out the same:
-        reads bill at {readMultiplier}x, writes at {writeMultiplier}x,
-        deletes at {deleteMultiplier}x, and stored data at{" "}
-        {storageMultiplier}x. Not roughly double. Exactly double, on every
-        line of the bill that Firestore charges for.
+        reads bill at {readMultiplier}x, writes at {writeMultiplier}x and
+        deletes at {deleteMultiplier}x. Not roughly double. Exactly double,
+        on every operation Firestore charges for. Stored data is the one
+        line with a smaller markup: {usd(NAM5.storagePerGiBMonth)} against{" "}
+        {usd(SINGLE.storagePerGiBMonth)} per GiB a month, or{" "}
+        {Math.round((storageMultiplier - 1) * 100)}% more.
       </P>
 
       <H2>What that costs at a real volume</H2>

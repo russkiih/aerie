@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Hanken_Grotesk, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { serializeJsonLd } from "@/lib/jsonld";
@@ -43,6 +43,13 @@ export const metadata: Metadata = {
       "Every Firebase project's users, traffic and costs on one page. Open source, free for 3 projects.",
     images: ["/shots/overview.png"],
   },
+};
+
+// Dark page chrome on mobile browsers (address bar / overscroll) instead of
+// a white strip above a dark page.
+export const viewport: Viewport = {
+  themeColor: "#1b1917",
+  colorScheme: "dark",
 };
 
 // Site-wide SoftwareApplication only. The FAQPage lives on app/page.tsx, not
