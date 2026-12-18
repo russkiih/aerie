@@ -120,9 +120,6 @@ async function verifiedEmail(accessToken) {
 // this backend; Firestore rules deny all client access (see firestore.rules).
 const subDoc = (email) => db.collection("subscriptions").doc(email);
 
-// Pro = a live Stripe subscription, or a hand-set `comp: true` on the doc
-// (complimentary/owner access). The webhook writes with merge and never
-// touches `comp`, so a comp grant survives any later Stripe status change.
 // How much a subscription status is worth to its owner: paid (2) > payment
 // failing but recoverable (1) > ended or never started (0). The webhook never
 // lets an event about one subscription replace a higher-ranked other one.
@@ -141,6 +138,9 @@ const ALREADY_PRO =
 const alreadyPro = (res) =>
   res.status(409).json({ error: ALREADY_PRO, code: "already_pro" });
 
+// Pro = a live Stripe subscription, or a hand-set `comp: true` on the doc
+// (complimentary/owner access). The webhook writes with merge and never
+// touches `comp`, so a comp grant survives any later Stripe status change.
 const isPro = (d) =>
   Boolean(
     d && (d.status === "active" || d.status === "trialing" || d.comp === true)
@@ -271,6 +271,16 @@ exports.checkout = onRequest(
             const now = await stripe.checkout.sessions.retrieve(o.id);
             if (now.status === "complete") {
               alreadyPro(res);
+              return;
+            }
+            // Still open (a passing Stripe error): don't create a second
+            // payable page next to it. Ask the user to retry.
+            if (now.status === "open") {
+              res.status(503).json({
+                error:
+                  "Couldn't close your earlier checkout page. Try again in a minute.",
+                code: "retry",
+              });
               return;
             }
           }
@@ -570,21 +580,29 @@ async function writeSub(stripe, email, sub) {
     console.error("no email for subscription", sub && sub.id);
     return;
   }
-  const item = sub.items && sub.items.data && sub.items.data[0];
-  const plan =
-    item && item.price && item.price.id === PRICES.monthly
-      ? "monthly"
-      : "annual";
-  // Recent API versions moved the period boundary off the subscription and
-  // onto each item; keep reading both so this survives either shape.
-  const periodEnd =
-    sub.current_period_end || (item && item.current_period_end) || null;
-  const ref = subDoc(String(email).toLowerCase());
-  // One email can own two subscriptions (e.g. an old cancelled or unpaid one
-  // and a new active one). An event about the OTHER subscription must not
-  // overwrite a better one: if the stored subscription differs from this one
-  // and Stripe says it currently ranks higher (paid > payment failing >
-  // ended), keep it.
+  const owner = String(email).toLowerCase();
+  const ref = subDoc(owner);
+  // 1. The same customer can hold another, better subscription (e.g. after a
+  // double purchase the owner cancels the one we happen to store). Never
+  // record "not paid" while a sibling is paid or recoverable: pick the best.
+  // A sibling tagged for a DIFFERENT email is never used (hand-edited
+  // customers must not hand Pro to someone else).
+  if (statusRank(sub.status) < 2 && sub.customer) {
+    const siblings = await stripe.subscriptions.list({
+      customer: String(sub.customer),
+      status: "all",
+      limit: 20,
+    });
+    for (const o of siblings.data) {
+      const tag = o.metadata && o.metadata.email;
+      if (tag && String(tag).toLowerCase() !== owner) continue;
+      if (statusRank(o.status) > statusRank(sub.status)) sub = o;
+    }
+  }
+  // 2. One email can own subscriptions on different customers (e.g. an old
+  // cancelled or unpaid one and a new active one). If the stored one is a
+  // different subscription and Stripe says it currently ranks higher
+  // (paid > payment failing > ended), keep it.
   const cur = await ref.get();
   const storedId = cur.exists ? cur.data().subscriptionId : null;
   if (storedId && storedId !== sub.id) {
@@ -600,19 +618,16 @@ async function writeSub(stripe, email, sub) {
       return;
     }
   }
-  // The same customer can hold another, better subscription (e.g. after a
-  // double purchase the owner cancels the one we happen to store). Never
-  // record "not paid" while a sibling is paid or recoverable: write the best.
-  if (statusRank(sub.status) < 2 && sub.customer) {
-    const siblings = await stripe.subscriptions.list({
-      customer: String(sub.customer),
-      status: "all",
-      limit: 20,
-    });
-    for (const o of siblings.data) {
-      if (statusRank(o.status) > statusRank(sub.status)) sub = o;
-    }
-  }
+  // 3. Plan and period come from the subscription actually being written.
+  const item = sub.items && sub.items.data && sub.items.data[0];
+  const plan =
+    item && item.price && item.price.id === PRICES.monthly
+      ? "monthly"
+      : "annual";
+  // Recent API versions moved the period boundary off the subscription and
+  // onto each item; keep reading both so this survives either shape.
+  const periodEnd =
+    sub.current_period_end || (item && item.current_period_end) || null;
   await ref.set(
     {
       status: sub.status,
