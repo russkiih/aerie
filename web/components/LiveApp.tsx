@@ -46,6 +46,7 @@ import {
   compact,
 } from "@/components/charts";
 import { buildSnapshot, buildCsv, downloadFile } from "@/lib/export";
+import { trimToKnown } from "@/lib/chart-scale";
 import {
   fetchProjectBilling,
   fmtBytes,
@@ -652,9 +653,18 @@ export default function LiveApp() {
     // Past the earliest of those last dates only some projects contribute, so
     // the final point(s) would be a partial sum that looks like a drop. Trim
     // the estate series to the last date every traffic-bearing project has.
+    // A quiet project (no users or events in its last QUIET_DAYS days) is left
+    // out of the cutoff: its series is anchored at the "UTC today - 2" floor
+    // in live.ts, and its missing newer days are zeros anyway, so it must not
+    // hold everyone's yesterday back. A project that is active but one day
+    // behind (timezone) still counts, so the last point is never partial.
+    const QUIET_DAYS = 3;
     const lastDates = projects
       .map((p) => p.traffic?.series)
       .filter((s): s is NonNullable<typeof s> => !!s && s.length > 0)
+      .filter((s) =>
+        s.slice(-QUIET_DAYS).some((pt) => pt.activeUsers > 0 || pt.events > 0)
+      )
       .map((s) => s[s.length - 1].date);
     const cutoff = lastDates.length ? lastDates.reduce((a, b) => (b < a ? b : a)) : "";
     const toSeries = (m: Record<string, number>) =>
@@ -1922,10 +1932,19 @@ function DetailModal({
       ? "signups"
       : "active";
   const chartAll = metric === "signups" ? signupsAll : activeAll;
-  const { current: chartCurrent, compare: chartCompare } = sliceRange(
-    chartAll,
-    range
-  );
+  const sliced = sliceRange(chartAll, range);
+  // Capped signups (only the newest 500 accounts were read): days up to the
+  // oldest returned account's day are unknown, not zero. Trim them from the
+  // current window and hide the compare line + % change when the previous
+  // window reaches back into them.
+  const { current: chartCurrent, compare: chartCompare } =
+    metric === "signups"
+      ? trimToKnown(
+          sliced.current,
+          sliced.compare,
+          breakdown?.capped ? breakdown.signupsByDay[0]?.date : null
+        )
+      : sliced;
   const winTotals = (t?.series || []).slice(-range).reduce(
     (a, p) => ({
       newUsers: a.newUsers + p.newUsers,

@@ -16,6 +16,11 @@ export function parseNum(raw: string): number {
   // decimal comma ("1,5"), reject everything else.
   let s = raw.trim().replace(/[\s_'\u00a0]/g, "");
   if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, "");
+  // Dot grouping ("1.000.000", "1.000.000,5"): two or more dot groups of
+  // exactly 3 digits can only be thousands separators. A single "1.000"
+  // stays a decimal (ambiguous, and 1.000 is valid as written).
+  else if (/^\d{1,3}(\.\d{3}){2,}(,\d+)?$/.test(s))
+    s = s.replace(/\./g, "").replace(",", ".");
   else if (/^\d*,\d+$/.test(s)) s = s.replace(",", ".");
   if (!/^(\d+\.?\d*|\.\d+)(e\d+)?$/i.test(s)) return 0;
   const n = Number(s);

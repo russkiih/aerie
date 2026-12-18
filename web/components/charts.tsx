@@ -5,8 +5,7 @@ import {
   clean,
   compact,
   computeYScale,
-  xLabelCount,
-  xLabelIndices,
+  xLabels,
   yPixel,
 } from "@/lib/chart-scale";
 
@@ -110,13 +109,6 @@ export function TimeSeriesChart({
   const cmp = (compare ?? []).slice(0, n);
   const hasCompare = cmp.some((d) => clean(d.value) > 0);
 
-  const padL = 36;
-  const padR = 12;
-  const padT = 10;
-  const padB = 22;
-  const iw = Math.max(1, w - padL - padR);
-  const ih = Math.max(1, height - padT - padB);
-
   // Scale from the current series; the compare line only widens it when it is
   // not a spike, otherwise its spike is clipped and labelled (see
   // lib/chart-scale.ts for the thresholds).
@@ -126,6 +118,17 @@ export function TimeSeriesChart({
   );
   const max = scale.max;
   const ticks = scale.ticks;
+  const showLegend = legend && hasCompare;
+
+  const padL = 36;
+  const padR = 12;
+  // Clip labels ("↑1.1k") sit in the top padding, above the plot, so they
+  // never cover a peak clamped to the top edge; with the legend (top right,
+  // ~15px tall) the band moves down below it.
+  const padT = scale.clipped.length ? (showLegend ? 28 : 20) : 10;
+  const padB = 22;
+  const iw = Math.max(1, w - padL - padR);
+  const ih = Math.max(1, height - padT - padB);
 
   const px = (i: number) =>
     padL + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw);
@@ -145,8 +148,9 @@ export function TimeSeriesChart({
     : [];
   const compareLine = smoothPath(comparePts);
 
-  // Fewer x labels on narrow screens so dates never overlap.
-  const labelIdx = new Set(xLabelIndices(n, xLabelCount(iw, n)));
+  // Fewer x labels on narrow screens so dates never overlap; 7-day ranges get
+  // one per day (or every other day) so the spacing is even.
+  const labelIdx = new Set(xLabels(iw, n));
 
   // Pointer events cover mouse, pen and touch. On touch, a tap or a sideways
   // drag scrubs the chart (touch-action: pan-y keeps vertical page scroll),
@@ -271,10 +275,17 @@ export function TimeSeriesChart({
           {/* points above the axis top: drawn at the edge, labelled with the
               real value so nothing is hidden silently */}
           {scale.clipped.map((c) => {
-            const x = Math.min(Math.max(px(c.index), padL + 14), w - padR - 14);
+            const label = `↑${compact(c.value)}`;
+            // ~0.6em per mono glyph at 9.5px: keep the whole label inside
+            // the SVG (and clear of the y-axis labels) on a 360px screen.
+            const half = (label.length * 9.5 * 0.6) / 2 + 1;
+            const x = Math.min(
+              Math.max(px(c.index), padL + half),
+              Math.max(padL + half, w - 2 - half)
+            );
             const color = c.series === "current" ? ACCENT : COMPARE;
-            // drop below the built-in legend when they would collide
-            const y = padT + 9 + (legend && hasCompare && x > w - 170 ? 8 : 0);
+            // baseline just above the plot top (see padT)
+            const y = padT - 4;
             return (
               <text
                 key={`${c.series}-${c.index}`}
@@ -289,7 +300,7 @@ export function TimeSeriesChart({
                 paintOrder="stroke"
                 pointerEvents="none"
               >
-                {`↑${compact(c.value)}`}
+                {label}
               </text>
             );
           })}
@@ -361,7 +372,7 @@ export function TimeSeriesChart({
       )}
 
       {/* legend — only when a comparison line is present */}
-      {legend && hasCompare && w > 0 && (
+      {showLegend && w > 0 && (
         <div className="pointer-events-none absolute right-0 top-0 flex items-center gap-3 text-[10px] text-faint">
           <span className="flex items-center gap-1.5">
             <span className="h-[2px] w-3 rounded-full bg-accent" />

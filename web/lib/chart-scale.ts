@@ -10,8 +10,9 @@
 // Kept free of React/DOM so it can be unit-tested with plain `node --test`.
 
 // Mantissas for "nice" axis maxima: finer than 1/2/5 so 120 -> 150 (not 200)
-// and 510 -> 600 (not 1000).
-export const NICE_STEPS = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+// and 510 -> 600 (not 1000). 7 is used from 70 up (63k -> 70k, ticks
+// 0/35k/70k); a bare 7 axis has no clean 2..5 split, so 6.x still -> 8.
+export const NICE_STEPS = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 10];
 
 // Headroom above the highest plotted value so the line does not touch the top.
 export const HEADROOM = 1.05;
@@ -27,12 +28,14 @@ export const OUTLIER_MIN_P90 = 2;
 
 // Compare (previous-period) series: it may widen the axis up to
 // COMPARE_FACTOR x the current top. Points above that are clipped at the top
-// of the plot and labelled, but only when they are a spike (at most
-// COMPARE_MAX_CLIPPED_SHARE of the points). A previous period that was
-// higher across the board is a real level change, not an outlier, so then the
-// compare series sets the scale as before and nothing is clipped.
+// of the plot and labelled, however many days a spike or campaign lasted
+// (a 6-day run at 500 over a 40-120 month must not flatten the current line).
+// The one exception is a real level change: when the previous period's
+// typical day (its median) is at least LEVEL_SHIFT x the current median, the
+// traffic really dropped, so the limit becomes COMPARE_FACTOR x the previous
+// median and the previous line is shown at its true height.
 export const COMPARE_FACTOR = 2;
-export const COMPARE_MAX_CLIPPED_SHARE = 0.15;
+export const LEVEL_SHIFT = 1.5;
 
 // At most this many clip labels per series (the highest runs win).
 export const MAX_CLIP_LABELS = 3;
@@ -54,6 +57,7 @@ export function niceCeil(v: number): number {
   for (const s of NICE_STEPS) {
     const c = round(s * pow);
     if (c >= 1 && !Number.isInteger(c)) continue;
+    if (s === 7 && c < 70) continue;
     if (c >= v - 1e-9) return c;
   }
   return round(10 * pow);
@@ -151,17 +155,15 @@ export function computeYScale(
     }
   }
 
-  // 2. Compare series may widen the axis, unless it is a short spike.
+  // 2. Compare series may widen the axis up to a limit; above it, clip.
   if (cmp.length) {
-    const limit = COMPARE_FACTOR * Math.max(target, 1);
-    const above = cmp.filter((v) => v > limit).length;
-    const maxClipped = Math.max(1, Math.floor(COMPARE_MAX_CLIPPED_SHARE * n));
-    if (above <= maxClipped) {
-      const inliers = cmp.filter((v) => v <= limit);
-      if (inliers.length) target = Math.max(target, ...inliers);
-    } else {
-      target = Math.max(target, ...cmp);
-    }
+    let limit = COMPARE_FACTOR * Math.max(target, 1);
+    const curMed = percentile(cur, 0.5);
+    const cmpMed = percentile(cmp, 0.5);
+    if (cmpMed >= LEVEL_SHIFT * Math.max(curMed, 1))
+      limit = Math.max(limit, COMPARE_FACTOR * cmpMed);
+    const inliers = cmp.filter((v) => v <= limit);
+    if (inliers.length) target = Math.max(target, ...inliers);
   }
 
   // 3. Nice axis top. Tiny integer maxima stay exact (max 1 signup/day -> 1,
@@ -225,6 +227,55 @@ export function xLabelCount(plotWidth: number, n: number) {
   if (n <= 0) return 0;
   const fit = Math.floor(plotWidth / 80) + 1;
   return Math.max(1, Math.min(5, n, Math.max(2, fit)));
+}
+
+/**
+ * Gap (px) needed between neighbouring x label centres: a "Dec 11" label is
+ * about 38px at 10.5px mono, plus a few px of air.
+ */
+export const X_LABEL_GAP = 42;
+
+/**
+ * Which x labels to draw for n points over plotWidth px. Short ranges
+ * (n <= 7) get one label per day when they fit, else every other day counted
+ * back from the latest day, so the step is always even (never 11/13/14/16/17).
+ * Longer ranges use xLabelCount/xLabelIndices.
+ */
+export function xLabels(plotWidth: number, n: number): number[] {
+  if (n <= 0) return [];
+  if (n === 1) return [0];
+  if (n <= 7) {
+    const gap = plotWidth / (n - 1);
+    if (gap >= X_LABEL_GAP) return Array.from({ length: n }, (_, i) => i);
+    if (2 * gap >= X_LABEL_GAP) {
+      const out: number[] = [];
+      for (let i = n - 1; i >= 0; i -= 2) out.unshift(i);
+      return out;
+    }
+  }
+  return xLabelIndices(n, xLabelCount(plotWidth, n));
+}
+
+/**
+ * Drop days whose value is not actually known. Signups come from the newest
+ * 500 accounts only (when capped), so every day up to and including the
+ * oldest returned account's day is unknown or partial: zero-filling it would
+ * show fake zeros and a fake drop in the previous period. Keeps current days
+ * after `knownAfter` (YYYYMMDD) and drops the compare window entirely unless
+ * it starts after `knownAfter` (a partial previous total would make the %
+ * change meaningless). `knownAfter` null/empty = everything is known.
+ */
+export function trimToKnown<T extends { date: string }>(
+  current: T[],
+  compare: T[],
+  knownAfter: string | null | undefined
+): { current: T[]; compare: T[] | undefined } {
+  if (!knownAfter) return { current, compare };
+  return {
+    current: current.filter((d) => d.date > knownAfter),
+    compare:
+      compare.length > 0 && compare[0].date > knownAfter ? compare : undefined,
+  };
 }
 
 /** Indices for `count` evenly spaced labels over n points (first and last). */

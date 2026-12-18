@@ -12,6 +12,8 @@ const {
   xLabelCount,
   xLabelIndices,
   percentile,
+  xLabels,
+  trimToKnown,
 } = await import("./chart-scale.ts");
 
 // The owner's phone screenshot: Overview "Active users · 28d". Current ~40-120
@@ -109,8 +111,8 @@ test("large values: 2k and 60k", () => {
   assert.equal(twoK.max, 2500);
   assert.deepEqual(twoK.ticks.map(compact), ["0", "500", "1k", "1.5k", "2k", "2.5k"]);
   const sixtyK = computeYScale([42000, 51000, 60000, 58000]);
-  assert.equal(sixtyK.max, 80000);
-  assert.deepEqual(sixtyK.ticks.map(compact), ["0", "40k", "80k"]);
+  assert.equal(sixtyK.max, 70000); // 63k -> 70k (7 is a nice step from 70 up)
+  assert.deepEqual(sixtyK.ticks.map(compact), ["0", "35k", "70k"]);
 });
 
 test("niceCeil uses fine steps", () => {
@@ -119,7 +121,9 @@ test("niceCeil uses fine steps", () => {
   assert.equal(niceCeil(510), 600);
   assert.equal(niceCeil(1000), 1000);
   assert.equal(niceCeil(1001), 1200);
-  assert.equal(niceCeil(7), 8);
+  assert.equal(niceCeil(7), 8); // bare 7 has no clean ticks
+  assert.equal(niceCeil(63), 70);
+  assert.equal(niceCeil(650), 700);
   assert.equal(niceCeil(1.1), 2); // counts never get a 1.2 axis
   assert.equal(niceCeil(0), 1);
   assert.equal(niceCeil(NaN), 1);
@@ -127,8 +131,9 @@ test("niceCeil uses fine steps", () => {
 
 test("every nice max gets clean, distinct, exact labels", () => {
   for (let p = 1; p <= 1e6; p *= 10) {
-    for (const s of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) {
+    for (const s of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 10]) {
       const max = Math.round(s * p);
+      if (s === 7 && max < 70) continue; // never produced by niceCeil
       const ticks = axisTicks(max);
       assert.equal(ticks[0], 0);
       assert.equal(ticks[ticks.length - 1], max);
@@ -167,4 +172,61 @@ test("x labels thin out on narrow screens", () => {
 test("percentile is nearest-rank", () => {
   assert.equal(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.9), 9);
   assert.equal(percentile([], 0.9), 0);
+});
+
+test("multi-day campaign in the previous period is clipped, not scaled to", () => {
+  const cmp = [...current];
+  for (let i = 8; i < 14; i++) cmp[i] = 500; // 6-day run (21% of 28 days)
+  const s = computeYScale(current, cmp);
+  assert.equal(s.max, 150);
+  // one label per run, at the run's first peak
+  assert.deepEqual(s.clipped, [{ series: "compare", index: 8, value: 500 }]);
+});
+
+test("previous period clearly higher (median 400 vs 80) sets the scale", () => {
+  const cmp = current.map((v, i) => 350 + ((i * 37) % 200)); // 350..549
+  const s = computeYScale(current, cmp);
+  assert.ok(s.max >= 549 && s.max <= 700, `max ${s.max}`);
+  assert.equal(s.max, 600);
+  assert.deepEqual(s.clipped, []);
+});
+
+test("at most 3 clip labels per line, one per run", () => {
+  const cmp = Array(28).fill(80);
+  for (const i of [2, 3, 7, 12, 13, 14, 20, 25]) cmp[i] = 400 + i;
+  const s = computeYScale(Array(28).fill(80), cmp);
+  assert.equal(s.max, 100);
+  assert.equal(s.clipped.length, 3);
+  assert.deepEqual(
+    s.clipped.map((c) => c.index),
+    [14, 20, 25] // highest three runs (each at its peak), in index order
+  );
+});
+
+test("7-day x labels: every day when they fit, else every other day", () => {
+  assert.deepEqual(xLabels(282, 7), [0, 1, 2, 3, 4, 5, 6]); // 47px apart
+  assert.deepEqual(xLabels(200, 7), [0, 2, 4, 6]); // 33px -> every other
+  assert.deepEqual(xLabels(150, 6), [1, 3, 5]); // ends on the latest day
+  assert.deepEqual(xLabels(282, 1), [0]);
+  assert.deepEqual(xLabels(282, 0), []);
+  assert.deepEqual(xLabels(282, 28), [0, 9, 18, 27]); // long ranges unchanged
+});
+
+test("trimToKnown: capped signups drop unknown days and the compare", () => {
+  const day = (d: string, v = 1) => ({ date: d, value: v });
+  const cur = ["20261212", "20261213", "20261214", "20261215"].map((d) => day(d));
+  const prev = ["20261208", "20261209", "20261210", "20261211"].map((d) => day(d));
+  // not capped: unchanged
+  assert.deepEqual(trimToKnown(cur, prev, null), { current: cur, compare: prev });
+  // oldest returned account on 12/09: previous window starts before it
+  const a = trimToKnown(cur, prev, "20261209");
+  assert.deepEqual(a.current, cur);
+  assert.equal(a.compare, undefined);
+  // oldest returned on 12/13: current window trimmed too
+  const b = trimToKnown(cur, prev, "20261213");
+  assert.deepEqual(b.current.map((d) => d.date), ["20261214", "20261215"]);
+  assert.equal(b.compare, undefined);
+  // oldest returned before both windows: keep everything
+  const c = trimToKnown(cur, prev, "20261201");
+  assert.deepEqual(c, { current: cur, compare: prev });
 });
