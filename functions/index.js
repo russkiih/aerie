@@ -123,10 +123,15 @@ const subDoc = (email) => db.collection("subscriptions").doc(email);
 // Pro = a live Stripe subscription, or a hand-set `comp: true` on the doc
 // (complimentary/owner access). The webhook writes with merge and never
 // touches `comp`, so a comp grant survives any later Stripe status change.
-// Stripe statuses that mean "this subscription is still the customer's"
-// (the webhook won't let an event about another subscription overwrite it).
-// past_due and unpaid count: the customer can still pay them back to active.
-const LIVE_STATUSES = new Set(["active", "trialing", "past_due", "unpaid"]);
+// How much a subscription status is worth to its owner: paid (2) > payment
+// failing but recoverable (1) > ended or never started (0). The webhook never
+// lets an event about one subscription replace a higher-ranked other one.
+const statusRank = (st) =>
+  st === "active" || st === "trialing"
+    ? 2
+    : st === "past_due" || st === "unpaid"
+    ? 1
+    : 0;
 // Statuses that already give Pro: checkout refuses to sell another.
 const PRO_STATUSES = new Set(["active", "trialing"]);
 const ALREADY_PRO =
@@ -190,37 +195,50 @@ exports.checkout = onRequest(
       const customers = (await stripe.customers.list({ email, limit: 10 }))
         .data;
       // Check Stripe itself too: the webhook may not have landed yet (user
-      // paid a minute ago in another tab).
-      let hadSubscription = false;
+      // paid a minute ago in another tab). Collect every customer's
+      // subscriptions FIRST, so a live one on any customer wins over a
+      // failing one on another.
+      const allSubs = [];
       for (const c of customers) {
         const subs = await stripe.subscriptions.list({
           customer: c.id,
           status: "all",
           limit: 20,
         });
-        // incomplete_expired = the first payment never went through, so it
-        // was never a real subscription and doesn't use up the trial.
-        if (subs.data.some((s) => s.status !== "incomplete_expired"))
-          hadSubscription = true;
-        if (subs.data.some((s) => PRO_STATUSES.has(s.status))) {
-          alreadyPro(res);
-          return;
+        allSubs.push(...subs.data);
+      }
+      // A first payment that never went through (incomplete_expired) or is
+      // still pending (incomplete) was never a real subscription and doesn't
+      // use up the trial.
+      const hadSubscription = allSubs.some(
+        (s) => s.status !== "incomplete_expired" && s.status !== "incomplete"
+      );
+      const live = allSubs.find((s) => PRO_STATUSES.has(s.status));
+      if (live) {
+        // Self-heal: if a webhook was missed, the doc says free while Stripe
+        // says paid. Mirror it now so "reload to see it" is true.
+        try {
+          await writeSub(stripe, email, live);
+        } catch (e) {
+          console.error("checkout self-heal failed", String(e.message || e));
         }
-        // Payment failing on an existing subscription: send the user to pay
-        // that subscription's open invoice (Stripe's hosted page) instead of
-        // selling a second one. Paying it makes the subscription active
-        // again via the webhook. No open invoice -> nothing to pay, so the
-        // old subscription doesn't block a new checkout.
-        for (const s of subs.data) {
-          if (s.status !== "past_due" && s.status !== "unpaid") continue;
-          const full = await stripe.subscriptions.retrieve(s.id, {
-            expand: ["latest_invoice"],
-          });
-          const inv = full.latest_invoice;
-          if (inv && inv.status === "open" && inv.hosted_invoice_url) {
-            res.json({ url: inv.hosted_invoice_url });
-            return;
-          }
+        alreadyPro(res);
+        return;
+      }
+      // Payment failing on an existing subscription: send the user to pay
+      // that subscription's open invoice (Stripe's hosted page) instead of
+      // selling a second one. Paying it makes the subscription active again
+      // via the webhook. No open invoice -> nothing to pay, so the old
+      // subscription doesn't block a new checkout.
+      for (const s of allSubs) {
+        if (s.status !== "past_due" && s.status !== "unpaid") continue;
+        const full = await stripe.subscriptions.retrieve(s.id, {
+          expand: ["latest_invoice"],
+        });
+        const inv = full.latest_invoice;
+        if (inv && inv.status === "open" && inv.hosted_invoice_url) {
+          res.json({ url: inv.hosted_invoice_url });
+          return;
         }
       }
       // Reuse the customer for this email so repeat checkouts don't fan out
@@ -537,6 +555,56 @@ exports.analyst = onRequest(
   }
 );
 
+// Mirror one Stripe subscription into the email's entitlement doc. Used by
+// the webhook and by checkout's self-heal.
+async function writeSub(stripe, email, sub) {
+  if (!email) {
+    console.error("no email for subscription", sub && sub.id);
+    return;
+  }
+  const item = sub.items && sub.items.data && sub.items.data[0];
+  const plan =
+    item && item.price && item.price.id === PRICES.monthly
+      ? "monthly"
+      : "annual";
+  // Recent API versions moved the period boundary off the subscription and
+  // onto each item; keep reading both so this survives either shape.
+  const periodEnd =
+    sub.current_period_end || (item && item.current_period_end) || null;
+  const ref = subDoc(String(email).toLowerCase());
+  // One email can own two subscriptions (e.g. an old cancelled or unpaid one
+  // and a new active one). An event about the OTHER subscription must not
+  // overwrite a better one: if the stored subscription differs from this one
+  // and Stripe says it currently ranks higher (paid > payment failing >
+  // ended), keep it.
+  const cur = await ref.get();
+  const storedId = cur.exists ? cur.data().subscriptionId : null;
+  if (storedId && storedId !== sub.id) {
+    let stored = null;
+    try {
+      stored = await stripe.subscriptions.retrieve(storedId);
+    } catch (e) {
+      // Stored id no longer exists in Stripe: nothing to protect.
+      if (!(e && e.code === "resource_missing")) throw e;
+    }
+    if (stored && statusRank(stored.status) > statusRank(sub.status)) {
+      console.log("kept subscription", storedId, "over", sub.id);
+      return;
+    }
+  }
+  await ref.set(
+    {
+      status: sub.status,
+      plan,
+      subscriptionId: sub.id,
+      customerId: String(sub.customer),
+      currentPeriodEnd: periodEnd,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
 // ── stripeWebhook ───────────────────────────────────────────────────────────
 // Stripe's callback. Signature-verified against the raw body, then mirrored
 // into Firestore as the single source of truth for entitlement.
@@ -562,7 +630,7 @@ exports.stripeWebhook = onRequest(
       if (event.type === "checkout.session.completed") {
         // The session itself carries no status; read the subscription it made.
         const sub = await stripe.subscriptions.retrieve(o.subscription);
-        await write(o.client_reference_id || o.customer_email, sub);
+        await writeSub(stripe, o.client_reference_id || o.customer_email, sub);
       } else if (event.type.startsWith("customer.subscription.")) {
         // Stripe does not guarantee delivery order, and a 500 below makes it
         // RETRY an event hours later. Writing the event's own snapshot would
@@ -579,7 +647,7 @@ exports.stripeWebhook = onRequest(
           const c = await stripe.customers.retrieve(sub.customer);
           email = c && !c.deleted ? c.email : null;
         }
-        await write(email, sub);
+        await writeSub(stripe, email, sub);
       }
       res.json({ received: true });
     } catch (e) {
@@ -588,54 +656,5 @@ exports.stripeWebhook = onRequest(
       res.status(500).send("handler error");
     }
 
-    async function write(email, sub) {
-      if (!email) {
-        console.error("no email for subscription", sub && sub.id);
-        return;
-      }
-      const item = sub.items && sub.items.data && sub.items.data[0];
-      const plan =
-        item && item.price && item.price.id === PRICES.monthly
-          ? "monthly"
-          : "annual";
-      // Recent API versions moved the period boundary off the subscription and
-      // onto each item; keep reading both so this survives either shape.
-      const periodEnd =
-        sub.current_period_end || (item && item.current_period_end) || null;
-      const ref = subDoc(String(email).toLowerCase());
-      // One email can own two subscriptions (e.g. an old cancelled one and a
-      // new active one). An event about the OTHER subscription must not
-      // overwrite a live one: if the stored subscription differs from this
-      // one and this one is not live, keep the stored one while Stripe says
-      // it is still live.
-      if (!LIVE_STATUSES.has(sub.status)) {
-        const cur = await ref.get();
-        const storedId = cur.exists ? cur.data().subscriptionId : null;
-        if (storedId && storedId !== sub.id) {
-          let stored = null;
-          try {
-            stored = await stripe.subscriptions.retrieve(storedId);
-          } catch (e) {
-            // Stored id no longer exists in Stripe: nothing live to protect.
-            if (!(e && e.code === "resource_missing")) throw e;
-          }
-          if (stored && LIVE_STATUSES.has(stored.status)) {
-            console.log("kept live subscription", storedId, "over", sub.id);
-            return;
-          }
-        }
-      }
-      await ref.set(
-        {
-          status: sub.status,
-          plan,
-          subscriptionId: sub.id,
-          customerId: String(sub.customer),
-          currentPeriodEnd: periodEnd,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
-    }
   }
 );
