@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteFooter } from "@/components/SiteFooter";
 import { recordUserCounts } from "@/lib/user-deltas";
+import { readHidden, setProjectHidden, showAllHidden, splitHidden } from "@/lib/hidden-projects";
 import {
   requestToken,
   isConfigured,
@@ -461,7 +462,54 @@ export default function LiveApp() {
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [upgradeError, setUpgradeError] = useState("");
   const [userDeltas, setUserDeltas] = useState<Record<string, number>>({});
+  // Projects hidden from the dashboard (ids, per Google account, localStorage).
+  // Hiding never touches Firebase; it only drops the project from every
+  // estate summary here. Loading is unchanged: hidden projects still load, so
+  // "Show" brings them back instantly.
+  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [hideToast, setHideToast] = useState<{ id: string; name: string } | null>(
+    null
+  );
   const pro = tier === "pro";
+  const userEmail = user?.email || null;
+
+  useEffect(() => {
+    setHiddenIds(readHidden(userEmail));
+  }, [userEmail]);
+
+  // "Hid X · Undo" note, gone after ~6s.
+  useEffect(() => {
+    if (!hideToast) return;
+    const t = setTimeout(() => setHideToast(null), 6000);
+    return () => clearTimeout(t);
+  }, [hideToast]);
+
+  function setHidden(id: string, hide: boolean) {
+    // In-memory first, so it still works for this visit if the email hasn't
+    // loaded or storage is blocked; persisted when we know whose list it is.
+    setHiddenIds((prev) => {
+      const rest = prev.filter((x) => x !== id);
+      return hide ? [...rest, id] : rest;
+    });
+    if (userEmail) setProjectHidden(userEmail, id, hide);
+  }
+
+  function hideProject(p: LiveProject) {
+    setHidden(p.id, true);
+    // The open modal's project just left the dashboard; close it.
+    setSelected((s) => (s === p.id ? null : s));
+    setHideToast({ id: p.id, name: p.name });
+  }
+
+  function showProject(id: string) {
+    setHidden(id, false);
+    setHideToast((t) => (t && t.id === id ? null : t));
+  }
+
+  function showAllProjects() {
+    setHiddenIds(showAllHidden(userEmail));
+    setHideToast(null);
+  }
 
   // "+N since you last looked" badges. This runs once per completed load, not
   // during render, because it writes the new baselines to localStorage —
@@ -536,6 +584,7 @@ export default function LiveApp() {
     setSelected(null);
     setShowUpgrade(false);
     setUserDeltas({});
+    setHideToast(null);
     setPhase("landing");
   }
 
@@ -620,7 +669,16 @@ export default function LiveApp() {
     }
   }
 
+  // Everything that summarizes the estate reads `activeProjects` (hidden ones
+  // removed); `projects` stays the full loaded list for loading, retries and
+  // the user-delta baselines.
+  const [activeProjects, hiddenProjects] = useMemo(
+    () => splitHidden(projects, hiddenIds),
+    [projects, hiddenIds]
+  );
+
   const totals = useMemo(() => {
+    const projects = activeProjects;
     const totalUsers = projects.reduce((s, p) => s + (p.userCount || 0), 0);
     const totalApps = projects.reduce((s, p) => s + p.apps.length, 0);
     const totalDocs = projects.reduce(
@@ -690,21 +748,23 @@ export default function LiveApp() {
       events,
       trafficByMetric,
     };
-  }, [projects]);
+  }, [activeProjects]);
 
   // On the free cloud tier the unlocked projects are pinned by the default
   // ranking (most users first) before any search or sort runs, so changing the
   // sort can't rotate a different trio through the three free slots.
+  // Hidden projects are removed before the ranking, so hiding one frees its
+  // slot for the next project: a free user picks which three they see.
   const [freeProjects, lockedProjects] = useMemo(() => {
-    if (pro) return [projects, [] as LiveProject[]];
-    const ranked = [...projects].sort(
+    if (pro) return [activeProjects, [] as LiveProject[]];
+    const ranked = [...activeProjects].sort(
       (a, b) => (b.userCount || 0) - (a.userCount || 0)
     );
     return [
       ranked.slice(0, FREE_PROJECT_LIMIT),
       ranked.slice(FREE_PROJECT_LIMIT),
     ];
-  }, [projects, pro]);
+  }, [activeProjects, pro]);
 
   const visibleProjects = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -736,7 +796,8 @@ export default function LiveApp() {
     );
   }
 
-  const sel = projects.find((p) => p.id === selected) || null;
+  // From the shown list: a project hidden while open drops out of the modal.
+  const sel = activeProjects.find((p) => p.id === selected) || null;
   // Free cloud tier shows the top FREE_PROJECT_LIMIT projects; the rest are
   // summarized in a locked card that opens the upgrade prompt.
   const shownProjects = visibleProjects;
@@ -775,15 +836,20 @@ export default function LiveApp() {
   const hasTraffic = Object.values(totals.trafficByMetric).some((s) =>
     s.some((d) => d.value > 0)
   );
+  // A hidden project's load errors shouldn't nag from a dashboard it isn't on.
+  const hiddenSet = new Set(hiddenIds);
+  const shownDiag = hiddenSet.size
+    ? diag.filter((e) => !hiddenSet.has(e.project.split("/")[0]))
+    : diag;
   const trafficError =
-    diag.find((e) => e.api === "traffic")?.detail ||
-    diag.find((e) => e.api === "analytics-link")?.detail ||
+    shownDiag.find((e) => e.api === "traffic")?.detail ||
+    shownDiag.find((e) => e.api === "analytics-link")?.detail ||
     "";
   // A project that simply doesn't use Firestore/Auth returns "not enabled" /
   // CONFIGURATION_NOT_FOUND — that's expected, not a failure. Keep it out of the
   // scary diagnostics box; just tally it as a quiet footnote.
-  const realDiag = diag.filter((e) => !isExpectedError(e));
-  const expectedCount = diag.length - realDiag.length;
+  const realDiag = shownDiag.filter((e) => !isExpectedError(e));
+  const expectedCount = shownDiag.length - realDiag.length;
   // Projects with a genuine (non-expected) failure — surfaced with a per-card retry.
   const errorProjects = new Set(realDiag.map((e) => e.project.split("/")[0]));
 
@@ -838,7 +904,7 @@ export default function LiveApp() {
               Free plan · Upgrade
             </button>
           )}
-          <ExportMenu projects={projects} />
+          <ExportMenu projects={activeProjects} />
           <button
             onClick={() => connect()}
             disabled={phase === "loading"}
@@ -853,7 +919,12 @@ export default function LiveApp() {
       </header>
 
       <div className="grid grid-cols-2 gap-[13px] sm:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Projects" value={projects.length} sub="connected" accent />
+        <Stat
+          label="Projects"
+          value={activeProjects.length}
+          sub={hiddenProjects.length ? `${hiddenProjects.length} hidden` : "connected"}
+          accent
+        />
         <Stat
           label="Users"
           value={totals.totalUsers.toLocaleString()}
@@ -976,7 +1047,7 @@ export default function LiveApp() {
       {/* estate-wide billing watchdog — on-demand scan, nothing stored */}
       {phase === "ready" && token && (
         <WatchdogCard
-          projects={projects}
+          projects={activeProjects}
           token={token}
           pro={pro}
           onOpen={(id) => setSelected(id)}
@@ -1139,7 +1210,27 @@ export default function LiveApp() {
                     >
                       Console ↗
                     </a>
-                    <CopyButton text={p.id} />
+                    <div className="flex items-center gap-3.5">
+                      <button
+                        onClick={(e) => {
+                          // The card itself opens the modal on click; this
+                          // must not. Keyboard is safe already: the card's
+                          // onKeyDown ignores keys aimed at inner controls.
+                          e.stopPropagation();
+                          hideProject(p);
+                        }}
+                        aria-label={`Hide ${p.name} from dashboard`}
+                        title="Hide from dashboard"
+                        className={`-my-2 inline-flex items-center gap-1 py-2 text-[11px] font-medium text-faint hover:text-ink [@media(pointer:coarse)]:-my-3 [@media(pointer:coarse)]:py-3 ${focusRing}`}
+                      >
+                        <EyeOffIcon />
+                        Hide
+                      </button>
+                      <CopyButton
+                        text={p.id}
+                        className="[@media(pointer:coarse)]:-my-3 [@media(pointer:coarse)]:py-3"
+                      />
+                    </div>
                   </div>
                 </Card>
               </div>
@@ -1166,12 +1257,34 @@ export default function LiveApp() {
               </button>
             )}
           </div>
-          {visibleProjects.length === 0 && (
-            <p className="mt-6 text-center text-[12px] text-faint">
-              {query
-                ? `No projects match “${query}”.`
-                : "No Firebase projects found on this account."}
-            </p>
+          {visibleProjects.length === 0 &&
+            (!query && activeProjects.length === 0 && hiddenProjects.length > 0 ? (
+              <div className="mt-2 flex flex-col items-center gap-3 rounded-xl2 border border-dashed border-line3 bg-inset/60 px-5 py-8 text-center">
+                <p className="text-[13px] font-medium text-muted">
+                  All {hiddenProjects.length} project
+                  {hiddenProjects.length === 1 ? " is" : "s are"} hidden from
+                  the dashboard.
+                </p>
+                <button
+                  onClick={showAllProjects}
+                  className={`min-h-[40px] rounded-[10px] bg-accent px-4 py-2 text-[12.5px] font-semibold text-paper transition-opacity hover:opacity-90 ${focusRing}`}
+                >
+                  Show all
+                </button>
+              </div>
+            ) : (
+              <p className="mt-6 text-center text-[12px] text-faint">
+                {query
+                  ? `No projects match “${query}”.`
+                  : "No Firebase projects found on this account."}
+              </p>
+            ))}
+          {hiddenProjects.length > 0 && (
+            <HiddenProjects
+              projects={hiddenProjects}
+              onShow={showProject}
+              onShowAll={showAllProjects}
+            />
           )}
         </>
       )}
@@ -1194,7 +1307,27 @@ export default function LiveApp() {
           onClose={() => setSelected(null)}
           pro={pro}
           onUpgrade={() => setShowUpgrade(true)}
+          onHide={() => hideProject(sel)}
         />
+      )}
+      {hideToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-4 pb-[max(16px,env(safe-area-inset-bottom))]"
+        >
+          <div className="pointer-events-auto flex max-w-full items-center gap-3 rounded-xl border border-line3 bg-panel2 py-1.5 pl-4 pr-1.5 text-[12.5px] text-muted shadow-pop">
+            <span className="min-w-0 truncate">
+              Hid <span className="font-medium text-ink">{hideToast.name}</span>
+            </span>
+            <button
+              onClick={() => showProject(hideToast.id)}
+              className={`min-h-[36px] shrink-0 rounded-lg px-3 text-[12.5px] font-semibold text-accent hover:bg-[#332d26] [@media(pointer:coarse)]:min-h-[40px] ${focusRing}`}
+            >
+              Undo
+            </button>
+          </div>
+        </div>
       )}
       {showUpgrade && (
         <UpgradeModal
@@ -1708,12 +1841,15 @@ function DetailModal({
   onClose,
   pro = true,
   onUpgrade,
+  onHide,
 }: {
   project: LiveProject;
   token: string | null;
   onClose: () => void;
   pro?: boolean;
   onUpgrade?: () => void;
+  /** Hide this project from the dashboard (the parent closes the modal). */
+  onHide?: () => void;
 }) {
   const t = project.traffic;
   const [breakdown, setBreakdown] = useState<AuthBreakdown | null>(null);
@@ -2349,8 +2485,105 @@ function DetailModal({
             </div>
           </div>
         )}
+
+        {onHide && (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line2 pt-4">
+            <p className="text-[11.5px] text-faint">
+              Hiding only removes it from this dashboard. Nothing changes in
+              Firebase.
+            </p>
+            <button
+              onClick={onHide}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-[9px] border border-line3 px-[13px] py-[7px] text-xs font-medium text-muted hover:text-ink sm:min-h-0 [@media(pointer:coarse)]:min-h-[40px] ${focusRing}`}
+            >
+              <EyeOffIcon />
+              Hide from dashboard
+            </button>
+          </div>
+        )}
       </div>
     </div>
+  );
+}
+
+function EyeOffIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 3l18 18" />
+      <path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c5.5 0 9 5.5 9 7 0 .7-.8 2.2-2.3 3.7M6.6 6.6C4.3 8 3 10.9 3 12c0 1.5 3.5 7 9 7 1.9 0 3.6-.6 5-1.6" />
+      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+    </svg>
+  );
+}
+
+// Below the grid: the projects hidden from the dashboard, each with "Show".
+function HiddenProjects({
+  projects,
+  onShow,
+  onShowAll,
+}: {
+  projects: LiveProject[];
+  onShow: (id: string) => void;
+  onShowAll: () => void;
+}) {
+  const sorted = [...projects].sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <details className="group/hidden mt-6 rounded-xl border border-line bg-panel">
+      <summary
+        className={`flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-[12.5px] font-medium text-muted hover:text-ink [&::-webkit-details-marker]:hidden ${focusRing}`}
+      >
+        <span>Hidden projects ({projects.length})</span>
+        <span
+          aria-hidden="true"
+          className="text-[11px] text-faint transition-transform group-open/hidden:rotate-180"
+        >
+          ▾
+        </span>
+      </summary>
+      <div className="border-t border-line px-4 pb-3 pt-1">
+        <ul className="divide-y divide-line2">
+          {sorted.map((p) => (
+            <li key={p.id} className="flex items-center justify-between gap-3 py-1.5">
+              <div className="min-w-0">
+                <div className="truncate text-[13px] font-medium text-ink" title={p.name}>
+                  {p.name}
+                </div>
+                <div className="truncate font-mono text-[10.5px] text-faint" title={p.id}>
+                  {p.id}
+                </div>
+              </div>
+              <button
+                onClick={() => onShow(p.id)}
+                aria-label={`Show ${p.name} on dashboard`}
+                className={`min-h-[40px] shrink-0 rounded-[9px] border border-line3 px-3.5 text-xs font-medium text-muted hover:text-ink ${focusRing}`}
+              >
+                Show
+              </button>
+            </li>
+          ))}
+        </ul>
+        {projects.length > 1 && (
+          <div className="flex justify-end pt-2">
+            <button
+              onClick={onShowAll}
+              className={`min-h-[40px] rounded-[9px] px-3 text-xs font-semibold text-accent hover:bg-[#332d26] ${focusRing}`}
+            >
+              Show all
+            </button>
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 
