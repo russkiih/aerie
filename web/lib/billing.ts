@@ -8,7 +8,7 @@
 // (common US regions) with the free-tier allowance subtracted. They exist to
 // catch runaway usage early, not to replace the console's billing report.
 
-import { gfetch, recordLiveError } from "./live";
+import { gfetch, recordLiveError, nDatesEndingAt, ymd } from "./live";
 
 export interface BillingInfo {
   // true → Blaze (pay-as-you-go); false → Spark (no billing attached).
@@ -207,9 +207,21 @@ async function fetchMeter(
       byDate.set(date, (byDate.get(date) || 0) + v);
     }
   }
-  const series: DriverPoint[] = Array.from(byDate.keys())
-    .sort()
-    .map((date) => ({ date, value: byDate.get(date) || 0 }));
+  // Monitoring returns no point at all for a day with zero usage on a delta
+  // meter, so "the last 7 points" could span weeks of a sparse meter and
+  // flag a spike that never happened (or hide a real one). Delta meters are
+  // re-indexed onto the full 28-day calendar with missing days as 0, so
+  // last7/prev7 are true calendar weeks. Gauges (stored bytes) keep only the
+  // days that reported: a missing sample is not "0 bytes stored", and
+  // averaging in zeros would understate the level.
+  const series: DriverPoint[] = spec.gauge
+    ? Array.from(byDate.keys())
+        .sort()
+        .map((date) => ({ date, value: byDate.get(date) || 0 }))
+    : nDatesEndingAt(ymd(end), DAYS).map((date) => ({
+        date,
+        value: byDate.get(date) || 0,
+      }));
 
   const sum = (pts: DriverPoint[]) => pts.reduce((a, p) => a + p.value, 0);
   const avg = (pts: DriverPoint[]) => (pts.length ? sum(pts) / pts.length : 0);

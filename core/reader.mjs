@@ -72,24 +72,39 @@ export function hostingSites(projectId) {
   }
 }
 
-export function analyticsWired(projectId, hasWebApp) {
-  if (!hasWebApp) return { wired: false, measurementId: null };
-  try {
-    const res = fb(["apps:sdkconfig", "WEB", "--project", projectId]);
-    const r = res.result || res;
-    const cfg =
-      r.sdkConfig || (r.fileContents ? JSON.parse(r.fileContents) : r) || {};
-    const mid = cfg.measurementId || null;
-    return { wired: Boolean(mid), measurementId: mid };
-  } catch {
-    return { wired: false, measurementId: null };
+// `webApps` is the project's web apps (from listApps). Each one is asked by
+// app id: `apps:sdkconfig WEB` WITHOUT an app id fails non-interactively when
+// a project has more than one web app, which reported every multi-web-app
+// project as "GA4 not wired". The first app that has a measurementId wins.
+// (A boolean is still accepted for backward compatibility: true → ask
+// without an app id, as before.)
+export function analyticsWired(projectId, webApps) {
+  const ids = Array.isArray(webApps)
+    ? webApps.map((a) => a.id).filter(Boolean)
+    : webApps
+    ? [null]
+    : [];
+  for (const appId of ids) {
+    try {
+      const args = ["apps:sdkconfig", "WEB"];
+      if (appId) args.push(appId);
+      const res = fb([...args, "--project", projectId]);
+      const r = res.result || res;
+      const cfg =
+        r.sdkConfig || (r.fileContents ? JSON.parse(r.fileContents) : r) || {};
+      const mid = cfg.measurementId || null;
+      if (mid) return { wired: true, measurementId: mid };
+    } catch {
+      // try the next web app
+    }
   }
+  return { wired: false, measurementId: null };
 }
 
 export function enrichProject(p) {
   const apps = listApps(p.projectId);
   const res = p.resources || {};
-  const hasWeb = apps.some((a) => a.platform === "web");
+  const webApps = apps.filter((a) => a.platform === "web");
   return {
     id: p.projectId,
     number: p.projectNumber,
@@ -103,7 +118,7 @@ export function enrichProject(p) {
     locationId: res.locationId || null,
     firestore: firestoreStatus(p.projectId),
     hostingSites: hostingSites(p.projectId),
-    analytics: analyticsWired(p.projectId, hasWeb),
+    analytics: analyticsWired(p.projectId, webApps),
     apps,
     platforms: {
       web: apps.filter((a) => a.platform === "web").length,

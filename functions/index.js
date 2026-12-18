@@ -478,15 +478,22 @@ exports.stripeWebhook = onRequest(
         const sub = await stripe.subscriptions.retrieve(o.subscription);
         await write(o.client_reference_id || o.customer_email, sub);
       } else if (event.type.startsWith("customer.subscription.")) {
+        // Stripe does not guarantee delivery order, and a 500 below makes it
+        // RETRY an event hours later. Writing the event's own snapshot would
+        // let a late "updated → active" (or a retried "created → trialing")
+        // land after "deleted" and resurrect Pro for a cancelled customer.
+        // Re-read the subscription's CURRENT state instead (cancelled
+        // subscriptions stay retrievable), so every event converges on truth.
+        const sub = await stripe.subscriptions.retrieve(o.id);
         // metadata.email is set at creation; fall back to the customer record
         // for subscriptions created outside our checkout (e.g. in the
         // dashboard by hand).
-        let email = (o.metadata && o.metadata.email) || null;
+        let email = (sub.metadata && sub.metadata.email) || null;
         if (!email) {
-          const c = await stripe.customers.retrieve(o.customer);
+          const c = await stripe.customers.retrieve(sub.customer);
           email = c && !c.deleted ? c.email : null;
         }
-        await write(email, o);
+        await write(email, sub);
       }
       res.json({ received: true });
     } catch (e) {

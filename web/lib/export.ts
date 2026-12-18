@@ -58,9 +58,16 @@ const CSV_COLUMNS: { header: string; value: (p: LiveProject) => string | number 
   { header: "Events (28d)", value: (p) => p.traffic?.totals.events ?? "" },
 ];
 
+// RFC 4180 quoting (comma, quote, CR or LF) plus formula-injection defence:
+// project display names are free text (and editable by anyone with access to
+// a shared project), so a name like `=HYPERLINK(...)` or `+cmd|...` would run
+// as a formula when the CSV is opened in Excel/Sheets. Text cells starting
+// with = + - @ TAB or CR get a leading apostrophe (OWASP guidance). Numbers
+// are left alone so negative values stay numeric.
 function csvCell(v: string | number): string {
-  const s = String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  let s = String(v);
+  if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 // One row per project. Sorted by users desc so the CSV reads like the overview.

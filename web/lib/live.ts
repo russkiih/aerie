@@ -58,18 +58,27 @@ export interface TrafficTotals {
 }
 
 // How many days of daily traffic we pull per property. One continuous,
-// zero-filled series ending on GA4's latest date; the UI slices it to the
-// selected range (e.g. last 28) and derives the previous-period comparison by
-// slicing the window immediately before it. 180 days covers a 90-day view plus
-// its 90-day comparison.
+// zero-filled series of COMPLETE days ending yesterday (property timezone);
+// the UI slices it to the selected range (e.g. last 28) and derives the
+// previous-period comparison by slicing the window immediately before it.
+// 180 days covers a 90-day view plus its 90-day comparison.
+//
+// Today is deliberately excluded (GA4's own "Last 28 days" does the same).
+// Today is a partial day: including it made the newest point of every chart
+// plunge toward zero and dragged the window total/average and the "vs
+// previous period" trend down (one partial day in the current window vs only
+// full days in the previous one — about -3.5% on a 28-day view at mid-day).
+// "Online now" (realtime) covers the live signal.
 export const TRAFFIC_DAYS = 180;
 
 export interface LiveTraffic {
   propertyId: string;
   // Totals over the last 28 days — used by the account overview stat cards.
   totals: TrafficTotals;
-  // Up to TRAFFIC_DAYS daily points, oldest→newest, ending at GA4's latest
-  // returned date, zero-filled for days with no data.
+  // Exactly TRAFFIC_DAYS daily points (or none), oldest→newest, ending at the
+  // property's yesterday (or the latest day GA4 returned, if later than the
+  // timezone-safe floor — see fetchTraffic), zero-filled for days with no
+  // data. Never includes today's partial day.
   series: TrafficPoint[];
 }
 
@@ -176,14 +185,25 @@ export async function gfetch<T>(
 const platformOf = (p: string): LiveApp["platform"] =>
   (({ WEB: "web", IOS: "ios", ANDROID: "android" } as const)[p] || "web");
 
+// Follow nextPageToken: an account with more than one page of projects would
+// otherwise silently lose every project past the first 100. Capped so a
+// misbehaving token can never loop forever.
+const MAX_PROJECT_PAGES = 10;
+
 export async function fetchProjects(token: string) {
-  const data = await gfetch<{ results?: any[] }>(
-    "https://firebase.googleapis.com/v1beta1/projects?pageSize=100",
-    token
-  );
-  return (data.results || []).filter(
-    (p) => p.state === "ACTIVE" && p.projectId !== QUOTA_PROJECT
-  );
+  const all: any[] = [];
+  let pageToken = "";
+  for (let page = 0; page < MAX_PROJECT_PAGES; page++) {
+    const data = await gfetch<{ results?: any[]; nextPageToken?: string }>(
+      "https://firebase.googleapis.com/v1beta1/projects?pageSize=100" +
+        (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""),
+      token
+    );
+    all.push(...(data.results || []));
+    pageToken = data.nextPageToken || "";
+    if (!pageToken) break;
+  }
+  return all.filter((p) => p.state === "ACTIVE" && p.projectId !== QUOTA_PROJECT);
 }
 
 export async function fetchApps(token: string, projectId: string) {
@@ -223,6 +243,11 @@ export async function fetchUserCount(token: string, projectId: string) {
 // records to compute signups-by-month + sign-in-method mix, aggregates them in
 // memory, and returns ONLY the aggregates — nothing is stored. Capped at one
 // page (500) so large projects never pull the whole table into the browser.
+// The page is the 500 NEWEST accounts (sorted by creation, descending): the
+// API's default order is by user id, i.e. an effectively random sample, which
+// for a 2,000-user project scaled the daily-signups chart down to ~25% of the
+// real numbers. Newest-first keeps recent days complete; when `capped` is
+// true, months/days older than the oldest returned account are incomplete.
 export interface AuthBreakdown {
   total: number;
   capped: boolean;
@@ -245,7 +270,12 @@ export async function fetchAuthBreakdown(
       {
         method: "POST",
         quota: true,
-        body: JSON.stringify({ returnUserInfo: true, limit: "500" }),
+        body: JSON.stringify({
+          returnUserInfo: true,
+          limit: "500",
+          sortBy: "CREATED_AT",
+          order: "DESC",
+        }),
       }
     );
     const users = data.userInfo || [];
@@ -289,16 +319,44 @@ export async function fetchAuthBreakdown(
   }
 }
 
+// Run `fn` over `items` with at most `limit` calls in flight.
+async function mapPool<T>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<void>
+): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await fn(items[next++]);
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker)
+  );
+}
+
 export async function fetchFirestore(token: string, projectId: string) {
   const base = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
   let collectionIds: string[] = [];
   try {
-    const data = await gfetch<{ collectionIds?: string[] }>(
-      `${base}:listCollectionIds`,
-      token,
-      { method: "POST", body: JSON.stringify({ pageSize: 100 }), quota: true }
-    );
-    collectionIds = data.collectionIds || [];
+    // Follow nextPageToken (capped) — more than 100 top-level collections
+    // would otherwise silently drop out of the document total.
+    let pageToken = "";
+    for (let page = 0; page < 5; page++) {
+      const data = await gfetch<{ collectionIds?: string[]; nextPageToken?: string }>(
+        `${base}:listCollectionIds`,
+        token,
+        {
+          method: "POST",
+          body: JSON.stringify(
+            pageToken ? { pageSize: 100, pageToken } : { pageSize: 100 }
+          ),
+          quota: true,
+        }
+      );
+      collectionIds.push(...(data.collectionIds || []));
+      pageToken = data.nextPageToken || "";
+      if (!pageToken) break;
+    }
   } catch (e) {
     record("firestore", projectId, e);
     return null;
@@ -306,28 +364,30 @@ export async function fetchFirestore(token: string, projectId: string) {
 
   const collections: { name: string; count: number | null }[] = [];
   let total = 0;
-  await Promise.all(
-    collectionIds.map(async (cid) => {
-      try {
-        const res = await gfetch<any[]>(`${base}:runAggregationQuery`, token, {
-          method: "POST",
-          quota: true,
-          body: JSON.stringify({
-            structuredAggregationQuery: {
-              aggregations: [{ count: {}, alias: "c" }],
-              structuredQuery: { from: [{ collectionId: cid }] },
-            },
-          }),
-        });
-        const n = Number(res?.[0]?.result?.aggregateFields?.c?.integerValue ?? 0);
-        collections.push({ name: cid, count: n });
-        total += n;
-      } catch (e) {
-        record("firestore", `${projectId}/${cid}`, e);
-        collections.push({ name: cid, count: null });
-      }
-    })
-  );
+  // Bounded concurrency: one aggregation per collection, at most 8 in flight,
+  // so a project with hundreds of collections doesn't fire them all at once
+  // and trip Firestore's per-user rate limit (which would turn real counts
+  // into nulls).
+  await mapPool(collectionIds, 8, async (cid) => {
+    try {
+      const res = await gfetch<any[]>(`${base}:runAggregationQuery`, token, {
+        method: "POST",
+        quota: true,
+        body: JSON.stringify({
+          structuredAggregationQuery: {
+            aggregations: [{ count: {}, alias: "c" }],
+            structuredQuery: { from: [{ collectionId: cid }] },
+          },
+        }),
+      });
+      const n = Number(res?.[0]?.result?.aggregateFields?.c?.integerValue ?? 0);
+      collections.push({ name: cid, count: n });
+      total += n;
+    } catch (e) {
+      record("firestore", `${projectId}/${cid}`, e);
+      collections.push({ name: cid, count: null });
+    }
+  });
   collections.sort((a, b) => (b.count || 0) - (a.count || 0));
   return { configured: true, totalDocuments: total, collections };
 }
@@ -359,7 +419,7 @@ export async function fetchTraffic(
   // → zeros). The UI slices this single series to the selected range and
   // derives the previous-period comparison from the window just before it.
   const body = JSON.stringify({
-    dateRanges: [{ startDate: `${TRAFFIC_DAYS - 1}daysAgo`, endDate: "today" }],
+    dateRanges: [{ startDate: `${TRAFFIC_DAYS}daysAgo`, endDate: "yesterday" }],
     dimensions: [{ name: "date" }],
     metrics: [
       { name: "activeUsers" },
@@ -392,9 +452,15 @@ export async function fetchTraffic(
       });
     }
     // Build one continuous daily calendar, anchored to the latest date GA
-    // actually returned (property timezone) so the window ends on a real day.
-    const latest = Array.from(byDate.keys()).sort().pop();
-    if (!latest) {
+    // actually returned (property timezone, so never a phantom future day).
+    // A property that has gone quiet would otherwise anchor weeks in the past
+    // and present stale traffic as "the last 28 days", so the anchor is never
+    // earlier than UTC-today minus 2 days — a date that is <= the property's
+    // yesterday in every timezone (UTC-12 … UTC+14), so it can't add a
+    // not-yet-finished day either.
+    const latestReturned = Array.from(byDate.keys()).sort().pop();
+    const floor = ymd(new Date(Date.now() - 2 * 86_400_000));
+    if (!latestReturned) {
       // Analytics linked but no traffic in the window. Return an EMPTY series —
       // never placeholder date keys, which would pollute the account-wide
       // aggregation (they'd sort past real YYYYMMDD dates and hijack the
@@ -405,6 +471,7 @@ export async function fetchTraffic(
         series: [],
       };
     }
+    const latest = latestReturned > floor ? latestReturned : floor;
     const series = nDatesEndingAt(latest, TRAFFIC_DAYS).map(
       (d) => byDate.get(d) || ZERO_POINT(d)
     );
@@ -472,7 +539,9 @@ export async function fetchTrafficBreakdown(
   days: number
 ): Promise<TrafficBreakdown | null> {
   const base = `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}`;
-  const dateRanges = [{ startDate: `${days - 1}daysAgo`, endDate: "today" }];
+  // Same complete-days window as the traffic chart (ends yesterday), so the
+  // breakdown totals line up with the chart above them.
+  const dateRanges = [{ startDate: `${days}daysAgo`, endDate: "yesterday" }];
   const batchBody = JSON.stringify({
     requests: BREAKDOWN_DIMS.map((dim) => ({
       dateRanges,
