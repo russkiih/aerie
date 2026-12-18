@@ -213,14 +213,23 @@ exports.checkout = onRequest(
       const hadSubscription = allSubs.some(
         (s) => s.status !== "incomplete_expired" && s.status !== "incomplete"
       );
-      const live = allSubs.find((s) => PRO_STATUSES.has(s.status));
-      if (live) {
+      // A subscription tagged for a DIFFERENT email (hand-edited customer)
+      // still blocks a second purchase, but never grants this email Pro.
+      const ownedBy = (s) => {
+        const tag = s.metadata && s.metadata.email;
+        return !tag || String(tag).toLowerCase() === email;
+      };
+      const liveAll = allSubs.filter((s) => PRO_STATUSES.has(s.status));
+      if (liveAll.length) {
         // Self-heal: if a webhook was missed, the doc says free while Stripe
         // says paid. Mirror it now so "reload to see it" is true.
-        try {
-          await writeSub(stripe, email, live);
-        } catch (e) {
-          console.error("checkout self-heal failed", String(e.message || e));
+        const mine = liveAll.find(ownedBy);
+        if (mine) {
+          try {
+            await writeSub(stripe, email, mine);
+          } catch (e) {
+            console.error("checkout self-heal failed", String(e.message || e));
+          }
         }
         alreadyPro(res);
         return;
