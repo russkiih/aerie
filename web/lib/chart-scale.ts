@@ -234,6 +234,7 @@ export function xLabelCount(plotWidth: number, n: number) {
  * about 38px at 10.5px mono, plus a few px of air.
  */
 export const X_LABEL_GAP = 42;
+export const X_LABEL_EDGE = 19;
 
 /**
  * Which x labels to draw for n points over plotWidth px. Short ranges
@@ -245,9 +246,11 @@ export function xLabels(plotWidth: number, n: number): number[] {
   if (n <= 0) return [];
   if (n === 1) return [0];
   if (n <= 7) {
-    const gap = plotWidth / (n - 1);
+    // the first label is left-aligned and the last right-aligned, so the edge
+    // pairs need ~19px more than centred labels: require X_LABEL_GAP + 19
+    const gap = (plotWidth / (n - 1)) - X_LABEL_EDGE;
     if (gap >= X_LABEL_GAP) return Array.from({ length: n }, (_, i) => i);
-    if (2 * gap >= X_LABEL_GAP) {
+    if (2 * (gap + X_LABEL_EDGE) - X_LABEL_EDGE >= X_LABEL_GAP) {
       const out: number[] = [];
       for (let i = n - 1; i >= 0; i -= 2) out.unshift(i);
       return out;

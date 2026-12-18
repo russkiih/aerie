@@ -204,9 +204,10 @@ test("at most 3 clip labels per line, one per run", () => {
 });
 
 test("7-day x labels: every day when they fit, else every other day", () => {
-  assert.deepEqual(xLabels(282, 7), [0, 1, 2, 3, 4, 5, 6]); // 47px apart
+  assert.deepEqual(xLabels(400, 7), [0, 1, 2, 3, 4, 5, 6]); // 67px apart
+  assert.deepEqual(xLabels(282, 7), [0, 2, 4, 6]); // 47px: edge pair would overlap (390px phone)
   assert.deepEqual(xLabels(200, 7), [0, 2, 4, 6]); // 33px -> every other
-  assert.deepEqual(xLabels(150, 6), [1, 3, 5]); // ends on the latest day
+  assert.deepEqual(xLabels(170, 6), [1, 3, 5]); // ends on the latest day
   assert.deepEqual(xLabels(282, 1), [0]);
   assert.deepEqual(xLabels(282, 0), []);
   assert.deepEqual(xLabels(282, 28), [0, 9, 18, 27]); // long ranges unchanged
