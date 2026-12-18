@@ -83,19 +83,23 @@ export function Stat({
   accent?: boolean;
 }) {
   return (
-    <div className="relative overflow-hidden rounded-[15px] border border-line bg-gradient-to-b from-panel to-inset px-[18px] pb-4 pt-[17px] shadow-card">
-      <div className="text-[10px] font-semibold uppercase tracking-[.11em] text-faint">
+    <div className="relative min-w-0 overflow-hidden rounded-[15px] border border-line bg-gradient-to-b from-panel to-inset px-[14px] pb-4 pt-[15px] shadow-card sm:px-[18px] sm:pt-[17px]">
+      <div className="truncate text-[10.5px] font-semibold uppercase tracking-[.11em] text-faint">
         {label}
       </div>
+      {/* 26px on phones: two tiles per row leave ~120px, and "123,456" at
+          30px overflowed it. */}
       <div
-        className={`mt-[9px] text-[30px] font-semibold leading-none tracking-[-.025em] tabular-nums ${
+        className={`mt-[9px] text-[26px] font-semibold leading-none tracking-[-.025em] tabular-nums sm:text-[30px] ${
           accent ? "text-accent" : "text-ink"
         }`}
       >
         {value}
       </div>
       {sub && (
-        <div className="mt-[7px] text-[11px] font-medium text-faint">{sub}</div>
+        <div className="mt-[7px] truncate text-[11px] font-medium text-faint">
+          {sub}
+        </div>
       )}
     </div>
   );
@@ -106,18 +110,24 @@ export function TileStat({
   label,
   value,
   accent = false,
+  title,
 }: {
   label: string;
   value: React.ReactNode;
   accent?: boolean;
+  /** Full value for the tooltip when `value` is abbreviated. */
+  title?: string;
 }) {
   return (
-    <div className="rounded-[13px] border border-line bg-tile px-4 py-[15px]">
-      <div className="text-[10px] font-semibold uppercase tracking-[.1em] text-faint">
+    <div
+      className="min-w-0 rounded-[13px] border border-line bg-tile px-3 py-3 sm:px-4 sm:py-[15px]"
+      title={title}
+    >
+      <div className="truncate text-[10px] font-semibold uppercase tracking-[.1em] text-faint">
         {label}
       </div>
       <div
-        className={`mt-[7px] text-2xl font-semibold tracking-[-.02em] tabular-nums ${
+        className={`mt-[7px] truncate text-xl font-semibold tracking-[-.02em] tabular-nums sm:text-2xl ${
           accent ? "text-accent" : "text-ink"
         }`}
       >
@@ -128,7 +138,11 @@ export function TileStat({
 }
 
 export function Meter({ value, total }: { value: number; total: number }) {
-  const pct = total > 0 ? Math.round((value / total) * 100) : 0;
+  // Clamped: a value above total (stale total, rounding) overflowed the bar.
+  const pct =
+    total > 0 && Number.isFinite(value)
+      ? Math.min(100, Math.max(0, Math.round((value / total) * 100)))
+      : 0;
   return (
     <div className="mt-3">
       <div className="h-2 w-full overflow-hidden rounded-full bg-panel2">
@@ -141,9 +155,20 @@ export function Meter({ value, total }: { value: number; total: number }) {
   );
 }
 
-export function SectionLabel({ children }: { children: React.ReactNode }) {
+export function SectionLabel({
+  children,
+  flush = false,
+}: {
+  children: React.ReactNode;
+  /** Drop the bottom margin when the label sits in a row with controls. */
+  flush?: boolean;
+}) {
   return (
-    <h2 className="mb-3 text-[10.5px] font-semibold uppercase tracking-[.11em] text-faint">
+    <h2
+      className={`${
+        flush ? "" : "mb-3 "
+      }text-[10.5px] font-semibold uppercase tracking-[.11em] text-faint`}
+    >
       {children}
     </h2>
   );
@@ -229,6 +254,8 @@ export function AwaitingConnection({
 }
 
 function formatDate(iso: string) {
+  // new Date("garbage") doesn't throw, it renders "Invalid Date".
+  if (Number.isNaN(Date.parse(iso))) return iso;
   try {
     return new Date(iso).toLocaleString("en-US", {
       month: "short",

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteFooter } from "@/components/SiteFooter";
 import { recordUserCounts } from "@/lib/user-deltas";
 import {
@@ -86,12 +86,87 @@ const consoleUrl = (projectId: string) =>
 // raised active tab, and quiet bordered header buttons.
 const tabRail =
   "flex items-center gap-[3px] rounded-[11px] border border-line bg-inset p-[3px]";
+// Touch screens (phones, tablets) get taller hit areas; mouse users keep the
+// compact desktop rail. `pointer:coarse` rather than a width breakpoint so an
+// iPad in landscape still gets finger-sized targets.
+const coarse = "[@media(pointer:coarse)]:min-h-[38px]";
+const focusRing =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
 const tabBtn = (active: boolean) =>
-  `whitespace-nowrap rounded-lg px-3 py-1.5 text-[11.5px] font-medium transition-all ${
+  `whitespace-nowrap rounded-lg px-3 py-1.5 text-center text-[11.5px] font-medium transition-all ${coarse} ${focusRing} ${
     active ? "bg-[#332d26] text-ink shadow-tab" : "text-faint hover:text-muted"
   }`;
-const headerBtn =
-  "rounded-[10px] border border-line bg-panel px-[13px] py-2 text-xs font-medium text-muted transition-colors hover:border-[#4a4239] hover:bg-[#282420] hover:text-ink disabled:opacity-40";
+// Full-width on phones (buttons share the width evenly, so stacked rails line
+// up edge to edge), natural width from `sm` up.
+const tabRailFluid = `${tabRail} w-full sm:w-auto`;
+const tabBtnFluid = (active: boolean) =>
+  `${tabBtn(active)} flex-1 sm:flex-none`;
+const headerBtn = `rounded-[10px] border border-line bg-panel px-[13px] py-2 text-xs font-medium text-muted transition-colors hover:border-[#4a4239] hover:bg-[#282420] hover:text-ink disabled:opacity-40 [@media(pointer:coarse)]:min-h-[40px] ${focusRing}`;
+
+// Trend chip for "this window vs the previous one". Green up, red down, and a
+// neutral chip when the change rounds to nothing (so a flat week doesn't show
+// a green "▲ 0.0%" or a red "▼ 0.0%").
+function TrendChip({ pct }: { pct: number | null }) {
+  if (pct === null || !Number.isFinite(pct) || Math.abs(pct) < 0.05)
+    return (
+      <span
+        className="inline-flex items-center rounded-full bg-panel2 px-[9px] py-[3px] text-xs font-semibold tabular-nums text-[#8a8177]"
+        title={pct === null ? "No data in the previous window" : "No change"}
+      >
+        {pct === null ? "—" : "0%"}
+      </span>
+    );
+  const up = pct > 0;
+  const abs = Math.abs(pct);
+  const txt = abs >= 1000 ? `${compact(abs)}%` : `${abs.toFixed(abs >= 100 ? 0 : 1)}%`;
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-[9px] py-[3px] text-xs font-semibold tabular-nums ${
+        up ? "bg-ok/15 text-ok" : "bg-[#e5534b]/15 text-[#f0716a]"
+      }`}
+    >
+      <span aria-hidden="true">{up ? "▲ " : "▼ "}</span>
+      <span className="sr-only">{up ? "up " : "down "}</span>
+      {txt}
+    </span>
+  );
+}
+
+// Close an overlay on Escape and stop the page behind it from scrolling
+// (iOS Safari otherwise scrolls the dashboard under the modal).
+// The lock is counted, not saved/restored, because the upgrade prompt can open
+// on top of the detail modal and they can unmount in either order.
+// Escape closes only the topmost overlay (the last one opened).
+const modalStack: { current: () => void }[] = [];
+function onModalKey(e: KeyboardEvent) {
+  if (e.key === "Escape" && modalStack.length > 0) {
+    modalStack[modalStack.length - 1].current();
+  }
+}
+function useModalBehaviour(onClose: () => void) {
+  const ref = useRef(onClose);
+  ref.current = onClose;
+  useEffect(() => {
+    modalStack.push(ref);
+    if (modalStack.length === 1) {
+      window.addEventListener("keydown", onModalKey);
+      document.body.style.overflow = "hidden";
+    }
+    return () => {
+      const i = modalStack.indexOf(ref);
+      if (i >= 0) modalStack.splice(i, 1);
+      if (modalStack.length === 0) {
+        window.removeEventListener("keydown", onModalKey);
+        document.body.style.overflow = "";
+      }
+    };
+  }, []);
+}
+
+// Overlay padding that clears the notch / home indicator when the page runs
+// edge-to-edge (viewport-fit=cover); falls back to 18px otherwise.
+const overlayPad =
+  "pl-[max(18px,env(safe-area-inset-left))] pr-[max(18px,env(safe-area-inset-right))] pb-[max(18px,env(safe-area-inset-bottom))] pt-[max(18px,env(safe-area-inset-top))]";
 
 // Traffic date-range window (days). The chart shows the last `range` days and
 // compares against the `range` days immediately before them.
@@ -145,7 +220,7 @@ function ExportMenu({ projects }: { projects: LiveProject[] }) {
               <button
                 key={k}
                 onClick={() => run(k)}
-                className="block w-full px-3 py-1.5 text-left text-[11px] font-medium text-muted hover:bg-[#332d26] hover:text-ink"
+                className="block w-full px-3 py-1.5 text-left text-[11px] font-medium text-muted hover:bg-[#332d26] hover:text-ink [@media(pointer:coarse)]:py-3 [@media(pointer:coarse)]:text-[13px]"
               >
                 {k.toUpperCase()}
               </button>
@@ -177,7 +252,8 @@ function CopyButton({
           setTimeout(() => setCopied(false), 1200);
         });
       }}
-      className={`font-mono text-[11px] font-medium text-faint hover:text-ink ${className}`}
+      // -my/py widens the tap area without moving the label.
+      className={`-my-2 py-2 font-mono text-[11px] font-medium text-faint hover:text-ink ${focusRing} ${className}`}
     >
       {copied ? "Copied ✓" : label}
     </button>
@@ -213,14 +289,17 @@ function RangeToggle({
   onChange,
   pro = true,
   onLocked,
+  fluid = false,
 }: {
   value: TrafficRange;
   onChange: (r: TrafficRange) => void;
   pro?: boolean;
   onLocked?: () => void;
+  /** Full-width with evenly shared buttons on phones. */
+  fluid?: boolean;
 }) {
   return (
-    <div className={tabRail}>
+    <div className={fluid ? tabRailFluid : tabRail} role="group" aria-label="Date range">
       {RANGES.map((r) => {
         const locked = !pro && r !== FREE_RANGE;
         return (
@@ -228,9 +307,11 @@ function RangeToggle({
             key={r}
             onClick={() => (locked ? onLocked?.() : onChange(r))}
             title={locked ? "Cloud Pro" : undefined}
-            className={`${tabBtn(value === r)}${locked ? " opacity-50" : ""}`}
+            aria-pressed={value === r}
+            className={`${fluid ? tabBtnFluid(value === r) : tabBtn(value === r)}${locked ? " opacity-50" : ""}`}
           >
             {r}d
+            {locked && <span className="sr-only"> (Cloud Pro)</span>}
           </button>
         );
       })}
@@ -261,22 +342,38 @@ function UpgradeModal({
     setBusy(plan);
     onCheckout(plan);
   };
+  useModalBehaviour(onClose);
   return (
+    // overflow-y-auto + m-auto on the panel: centred when it fits, scrollable
+    // (instead of clipped top and bottom) on a short phone or in landscape.
     <div
-      className="overlay-in fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(12,10,9,.66)] p-[18px] backdrop-blur-[6px]"
+      className={`overlay-in fixed inset-0 z-[60] flex overflow-y-auto overscroll-contain bg-[rgba(12,10,9,.66)] backdrop-blur-[6px] ${overlayPad}`}
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Upgrade to Cloud Pro"
     >
       <div
-        className="modal-in w-full max-w-md rounded-[20px] border border-line3 p-7 shadow-pop"
+        className="modal-in relative m-auto w-full max-w-md rounded-[20px] border border-line3 p-5 shadow-pop sm:p-7"
         style={{ background: "linear-gradient(180deg,#232019,#1c1916)" }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <span className="text-[13px] font-semibold uppercase tracking-[.08em] text-muted">
             Cloud Pro
           </span>
-          <span className="rounded-full bg-ok/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[.06em] text-ok">
-            7-day trial on annual
+          <span className="flex items-center gap-2">
+            <span className="rounded-full bg-ok/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[.06em] text-ok">
+              7-day trial on annual
+            </span>
+            {/* Explicit close: tapping the dim backdrop isn't discoverable on a phone. */}
+            <button
+              onClick={onClose}
+              aria-label="Close"
+              className={`-mr-2 grid h-9 w-9 place-items-center rounded-lg text-[18px] leading-none text-faint hover:text-ink ${focusRing}`}
+            >
+              ×
+            </button>
           </span>
         </div>
         <div className="mt-4 flex items-baseline gap-2">
@@ -422,40 +519,71 @@ export default function LiveApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Each connect() run gets an id; a run that is no longer the latest (the
+  // user hit Disconnect, or a second run started) must not write its results
+  // into state — otherwise a slow load resurrects the dashboard after
+  // Disconnect, or two interleaved runs fight over the project list.
+  const runRef = useRef(0);
+
   function disconnect() {
+    runRef.current++;
     clearToken(token || undefined);
     setToken(null);
     setUser(null);
     setProjects([]);
     setDiag([]);
+    setSelected(null);
+    setShowUpgrade(false);
+    setUserDeltas({});
     setPhase("landing");
   }
 
   async function connect() {
+    const run = ++runRef.current;
+    const live = () => run === runRef.current;
+    const byUsers = (a: LiveProject, b: LiveProject) =>
+      (b.userCount || 0) - (a.userCount || 0);
     try {
       setError("");
       setDiag([]);
       resetLiveErrors();
       setPhase("loading");
       const token = await requestToken();
+      if (!live()) return;
       setToken(token);
-      getUserInfo(token).then(setUser);
+      getUserInfo(token)
+        .then((u) => {
+          if (live()) setUser(u);
+        })
+        .catch(() => {});
       const raw = await fetchProjects(token);
+      if (!live()) return;
       setProgress({ done: 0, total: raw.length });
       const loaded: LiveProject[] = [];
       await Promise.all(
         raw.map(async (p) => {
           const lp = await loadProject(token, p);
+          if (!live()) return;
           loaded.push(lp);
           setProgress((s) => ({ ...s, done: s.done + 1 }));
-          setProjects(
-            [...loaded].sort((a, b) => (b.userCount || 0) - (a.userCount || 0))
-          );
+          // On Refresh, keep the cards already on screen and swap each one in
+          // place as it reloads. Replacing the list with `loaded` collapsed the
+          // grid (and the estate totals) to one project and re-grew it.
+          setProjects((prev) => {
+            const map = new Map(prev.map((x) => [x.id, x]));
+            map.set(lp.id, lp);
+            return Array.from(map.values()).sort(byUsers);
+          });
         })
       );
+      if (!live()) return;
+      // Final list = exactly what this run loaded (drops projects you lost
+      // access to since the last load).
+      setProjects([...loaded].sort(byUsers));
       setDiag([...liveErrors]);
       setPhase("ready");
     } catch (e: any) {
+      if (!live()) return;
       setError(e?.message || "Something went wrong");
       setPhase("error");
     }
@@ -477,6 +605,10 @@ export default function LiveApp() {
         state: lp.state,
       });
       setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
+    } catch {
+      // loadProject records per-API failures in liveErrors itself; anything
+      // that still escapes just leaves the card as it was, with its retry
+      // link — not an unhandled rejection.
     } finally {
       setDiag([...liveErrors]);
       setRetrying((s) => {
@@ -516,8 +648,18 @@ export default function LiveApp() {
         acc.events[pt.date] = (acc.events[pt.date] || 0) + pt.events;
       }
     }
+    // GA4 properties in different timezones end on different "yesterdays".
+    // Past the earliest of those last dates only some projects contribute, so
+    // the final point(s) would be a partial sum that looks like a drop. Trim
+    // the estate series to the last date every traffic-bearing project has.
+    const lastDates = projects
+      .map((p) => p.traffic?.series)
+      .filter((s): s is NonNullable<typeof s> => !!s && s.length > 0)
+      .map((s) => s[s.length - 1].date);
+    const cutoff = lastDates.length ? lastDates.reduce((a, b) => (b < a ? b : a)) : "";
     const toSeries = (m: Record<string, number>) =>
       Object.keys(m)
+        .filter((date) => !cutoff || date <= cutoff)
         .sort()
         .map((date) => ({ date, value: m[date] }));
     const trafficByMetric = {
@@ -603,11 +745,23 @@ export default function LiveApp() {
   const curSum = activeSeries.reduce((a, d) => a + d.value, 0);
   const prevSum = compareSeries.reduce((a, d) => a + d.value, 0);
   const perDay = metric === "events" ? "" : "/day";
+  // Average over the days actually in each window, not the nominal range: the
+  // estate series can be shorter than 2×range (e.g. only some projects'
+  // dates), and dividing a short window by `range` understated the average.
   const headline =
-    metric === "events" ? curSum : Math.round(curSum / Math.max(1, range));
+    metric === "events"
+      ? curSum
+      : Math.round(curSum / Math.max(1, activeSeries.length));
   const prevHeadline =
-    metric === "events" ? prevSum : Math.round(prevSum / Math.max(1, range));
-  const deltaPct = prevSum > 0 ? ((curSum - prevSum) / prevSum) * 100 : null;
+    metric === "events"
+      ? prevSum
+      : Math.round(prevSum / Math.max(1, compareSeries.length));
+  // Compare like with like: only when the previous window is complete, else a
+  // half-length previous window shows as a fake "▲ 100%".
+  const deltaPct =
+    prevSum > 0 && compareSeries.length === activeSeries.length
+      ? ((curSum - prevSum) / prevSum) * 100
+      : null;
   const hasTraffic = Object.values(totals.trafficByMetric).some((s) =>
     s.some((d) => d.value > 0)
   );
@@ -625,8 +779,8 @@ export default function LiveApp() {
 
   return (
     <div className="mx-auto w-full max-w-6xl px-5 py-6 sm:px-8 sm:py-10">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-y-3 border-b border-line pb-5">
-        <div className="flex items-center gap-[13px]">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-x-3 gap-y-3 border-b border-line pb-5">
+        <div className="flex min-w-0 items-center gap-[13px]">
           <Logo />
           <div className="leading-none">
             <div className="text-[17px] font-semibold tracking-[-.015em] text-ink">
@@ -708,45 +862,36 @@ export default function LiveApp() {
 
       {/* account-wide traffic */}
       <div className="mt-[14px]">
-        <Card className="rounded-[20px] p-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
+        <Card className="rounded-[20px] p-4 sm:p-6">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="min-w-0">
               <div className="text-[10.5px] font-semibold uppercase tracking-[.11em] text-faint">
                 {metricLabels[metric]} · {range}d
               </div>
-              <div className="mt-2.5 flex items-baseline gap-[11px]">
-                <div className="text-4xl font-semibold leading-none tracking-[-.03em] tabular-nums text-ink">
+              <div className="mt-2.5 flex flex-wrap items-baseline gap-x-[11px] gap-y-1.5">
+                <div className="text-[32px] font-semibold leading-none tracking-[-.03em] tabular-nums text-ink sm:text-4xl">
                   {compact(headline)}
-                  {perDay}
+                  <span className="text-[0.6em] font-medium tracking-normal text-muted">
+                    {perDay}
+                  </span>
                 </div>
-                {deltaPct !== null ? (
-                  <span
-                    className={`inline-flex items-center rounded-full px-[9px] py-[3px] text-xs font-semibold tabular-nums ${
-                      deltaPct >= 0 ? "bg-ok/15 text-ok" : "bg-warn/15 text-warn"
-                    }`}
-                  >
-                    {deltaPct >= 0 ? "▲ " : "▼ "}
-                    {Math.abs(deltaPct).toFixed(1)}%
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center rounded-full bg-panel2 px-[9px] py-[3px] text-xs font-semibold text-[#8a8177]">
-                    —
-                  </span>
-                )}
+                <TrendChip pct={deltaPct} />
               </div>
               <div className="mt-[7px] text-xs font-medium text-faint">
-                vs {compact(prevHeadline)}
-                {perDay} in the previous {range}d
+                {compareSeries.length === activeSeries.length ? (
+                  <>
+                    vs {compact(prevHeadline)}
+                    {perDay} in the previous {range}d
+                  </>
+                ) : (
+                  <>Not enough history to compare with the previous {range}d</>
+                )}
               </div>
             </div>
-            <div className="flex flex-col items-end gap-[9px]">
-              <RangeToggle
-                value={range}
-                onChange={setRange}
-                pro={pro}
-                onLocked={() => setShowUpgrade(true)}
-              />
-              <div className={tabRail}>
+            {/* One controls row: metric + range side by side on desktop; on a
+                phone both rails go full width and stack, edges aligned. */}
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center lg:justify-end">
+              <div className={tabRailFluid} role="group" aria-label="Metric">
                 {(
                   [
                     ["activeUsers", "Active"],
@@ -757,12 +902,20 @@ export default function LiveApp() {
                   <button
                     key={key}
                     onClick={() => setMetric(key)}
-                    className={tabBtn(metric === key)}
+                    aria-pressed={metric === key}
+                    className={tabBtnFluid(metric === key)}
                   >
                     {label}
                   </button>
                 ))}
               </div>
+              <RangeToggle
+                value={range}
+                onChange={setRange}
+                pro={pro}
+                onLocked={() => setShowUpgrade(true)}
+                fluid
+              />
             </div>
           </div>
           {hasTraffic ? (
@@ -776,7 +929,7 @@ export default function LiveApp() {
                   legend={false}
                 />
               </div>
-              <div className="mt-3.5 flex items-center gap-[18px] text-[11px] font-medium text-faint">
+              <div className="mt-3.5 flex flex-wrap items-center gap-x-[18px] gap-y-1 text-[11px] font-medium text-faint">
                 <span className="inline-flex items-center gap-[7px]">
                   <span className="h-[2.5px] w-4 rounded-sm bg-accent" />
                   Current
@@ -822,7 +975,7 @@ export default function LiveApp() {
       )}
 
       <div className="mb-4 mt-[30px] flex flex-wrap items-center gap-[11px]">
-        <div className="relative min-w-[220px] flex-1">
+        <div className="relative min-w-0 flex-1 basis-full sm:basis-[220px]">
           <svg
             width="15"
             height="15"
@@ -842,10 +995,17 @@ export default function LiveApp() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search projects…"
-            className="w-full rounded-xl border border-line bg-panel py-[11px] pl-9 pr-[13px] text-[13px] font-medium text-ink placeholder:text-faint focus:border-accent focus:outline-none"
+            type="search"
+            aria-label="Search projects"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            // 16px on phones: iOS Safari zooms the whole page into any input
+            // with a smaller font and leaves it zoomed after you type.
+            className="w-full rounded-xl border border-line bg-panel py-[11px] pl-9 pr-[13px] text-[16px] font-medium text-ink placeholder:text-faint focus:border-accent focus:outline-none sm:text-[13px]"
           />
         </div>
-        <div className={tabRail}>
+        <div className={tabRailFluid} role="group" aria-label="Sort projects">
           {(
             [
               ["users", "Users"],
@@ -862,7 +1022,8 @@ export default function LiveApp() {
                 key={key}
                 onClick={() => (locked ? setShowUpgrade(true) : setSort(key))}
                 title={locked ? "Cloud Pro" : undefined}
-                className={`${tabBtn(sort === key)}${locked ? " opacity-50" : ""}`}
+                aria-pressed={sort === key}
+                className={`${tabBtnFluid(sort === key)}${locked ? " opacity-50" : ""}`}
               >
                 {label}
               </button>
@@ -883,6 +1044,10 @@ export default function LiveApp() {
                 tabIndex={0}
                 onClick={() => setSelected(p.id)}
                 onKeyDown={(e) => {
+                  // Only when the card itself is focused: Enter/Space on the
+                  // Copy, Console or Retry controls inside it bubbled up here
+                  // and opened the modal instead of doing their own thing.
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     setSelected(p.id);
@@ -890,13 +1055,19 @@ export default function LiveApp() {
                 }}
                 className="group block cursor-pointer rounded-xl2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-dim/60"
               >
-                <Card className="flex h-full flex-col gap-3.5 p-[19px] transition-[transform,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(.2,.7,.3,1)] group-hover:-translate-y-[3px] group-hover:border-[#544a40] group-hover:shadow-card-hover">
+                <Card className="flex h-full flex-col gap-3.5 p-[19px] transition-[transform,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(.2,.7,.3,1)] [@media(hover:hover)]:group-hover:-translate-y-[3px] [@media(hover:hover)]:group-hover:border-[#544a40] [@media(hover:hover)]:group-hover:shadow-card-hover group-focus-visible:border-accent/60">
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="min-w-0">
-                      <div className="truncate text-[15px] font-semibold tracking-[-.01em] text-ink">
+                      <div
+                        className="truncate text-[15px] font-semibold tracking-[-.01em] text-ink"
+                        title={p.name}
+                      >
                         {p.name}
                       </div>
-                      <div className="mt-1 truncate font-mono text-[11px] text-faint">
+                      <div
+                        className="mt-1 truncate font-mono text-[11px] text-faint"
+                        title={p.id}
+                      >
                         {p.id}
                       </div>
                     </div>
@@ -915,7 +1086,7 @@ export default function LiveApp() {
                         reloadProject(p.id);
                       }}
                       disabled={retrying.has(p.id)}
-                      className="inline-flex w-fit items-center gap-1.5 text-[11px] font-medium text-warn hover:text-ink disabled:opacity-60"
+                      className={`-my-1.5 inline-flex w-fit items-center gap-1.5 py-1.5 text-[11px] font-medium text-warn hover:text-ink disabled:opacity-60 ${focusRing}`}
                     >
                       {retrying.has(p.id)
                         ? "Retrying…"
@@ -954,7 +1125,7 @@ export default function LiveApp() {
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
-                      className="text-[11px] font-medium text-faint hover:text-ink"
+                      className={`-my-2 py-2 text-[11px] font-medium text-faint hover:text-ink ${focusRing}`}
                     >
                       Console ↗
                     </a>
@@ -1005,6 +1176,9 @@ export default function LiveApp() {
 
       {sel && (
         <DetailModal
+          // Fresh state per project (range, breakdown, AI text) — without a
+          // key, opening another project reused the previous one's state.
+          key={sel.id}
           project={sel}
           token={token}
           onClose={() => setSelected(null)}
@@ -1014,7 +1188,11 @@ export default function LiveApp() {
       )}
       {showUpgrade && (
         <UpgradeModal
-          onClose={() => setShowUpgrade(false)}
+          onClose={() => {
+            setShowUpgrade(false);
+            // A failed checkout's message shouldn't greet the next open.
+            setUpgradeError("");
+          }}
           onCheckout={beginCheckout}
           error={upgradeError}
         />
@@ -1130,15 +1308,24 @@ function WatchdogCard({
   const [scan, setScan] = useState<"idle" | "scanning" | "done">("idle");
   const [done, setDone] = useState(0);
 
+  const [failed, setFailed] = useState(0);
   async function runScan() {
     setScan("scanning");
     setResults({});
     setDone(0);
+    setFailed(0);
+    // One project failing (network drop, token expiry) used to reject the
+    // whole Promise.all and leave the button stuck on "Scanning n/m…" forever.
     await Promise.all(
       projects.map(async (p) => {
-        const b = await fetchProjectBilling(token, p.id);
-        setResults((prev) => ({ ...prev, [p.id]: b }));
-        setDone((d) => d + 1);
+        try {
+          const b = await fetchProjectBilling(token, p.id);
+          setResults((prev) => ({ ...prev, [p.id]: b }));
+        } catch {
+          setFailed((f) => f + 1);
+        } finally {
+          setDone((d) => d + 1);
+        }
       })
     );
     setScan("done");
@@ -1158,9 +1345,9 @@ function WatchdogCard({
 
   return (
     <div className="mt-[14px]">
-      <Card className="rounded-[20px] p-6">
+      <Card className="rounded-[20px] p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <div className="text-[10.5px] font-semibold uppercase tracking-[.11em] text-faint">
               Billing watchdog
             </div>
@@ -1232,7 +1419,10 @@ function WatchdogCard({
                 onClick={() => onOpen(p.id)}
                 className="group flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line2 py-[9px] text-left last:border-b-0"
               >
-                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink group-hover:text-accent">
+                <span
+                  className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink group-hover:text-accent"
+                  title={p.name}
+                >
                   {p.name}
                 </span>
                 <PlanBadge billing={b} />
@@ -1256,6 +1446,13 @@ function WatchdogCard({
               </button>
             ))}
           </div>
+        )}
+        {scan === "done" && failed > 0 && (
+          <p className="mt-4 text-[12px] leading-relaxed text-warn">
+            {failed} project{failed === 1 ? "" : "s"} couldn&apos;t be scanned
+            — the total above leaves {failed === 1 ? "it" : "them"} out. Try
+            Rescan.
+          </p>
         )}
         {scan === "done" && rows.every(({ b }) => b.drivers.length === 0) && (
           <p className="mt-4 text-[12px] leading-relaxed text-faint">
@@ -1469,7 +1666,9 @@ function AnalystKeyInput({
         onChange={(e) => setValue(e.target.value)}
         placeholder="sk-ant-… · sk-… · AIza… · xai-… · gsk_…"
         type="password"
-        className="min-w-0 flex-1 rounded-[9px] border border-line bg-panel px-3 py-2 font-mono text-[12px] text-ink placeholder:text-faint focus:border-accent focus:outline-none"
+        autoComplete="off"
+        aria-label="AI provider API key"
+        className="min-w-0 flex-1 rounded-[9px] border border-line bg-panel px-3 py-2 font-mono text-[16px] text-ink placeholder:text-faint focus:border-accent focus:outline-none sm:text-[12px]"
       />
       <button
         onClick={() => {
@@ -1561,6 +1760,12 @@ function DetailModal({
       sources,
       signInMethods: breakdown?.providers ?? null,
       signupsByMonth: breakdown?.signupsByMonth?.slice(-6) ?? null,
+      // Only the most recent 500 accounts were read: the oldest months above
+      // are partial counts, not real dips. Tell the analyst so it doesn't
+      // report a "signup surge".
+      signupsApproximate: breakdown?.capped
+        ? "Only the most recent 500 signups were read; the earliest month(s) listed are partial undercounts."
+        : undefined,
       services: services
         ? {
             functions: services.functions?.count ?? null,
@@ -1693,9 +1898,11 @@ function DetailModal({
   let signupsAll: { date: string; value: number }[] = [];
   if (breakdown?.signupsByDay?.length) {
     const counts = new Map(breakdown.signupsByDay.map((s) => [s.date, s.count]));
+    // No traffic to anchor on: end at yesterday, not today — today is still
+    // in progress and would draw as a fake drop at the end of the chart.
     const anchor = t?.series.length
       ? t.series[t.series.length - 1].date
-      : ymd(new Date());
+      : ymd(new Date(Date.now() - 86_400_000));
     signupsAll = nDatesEndingAt(anchor, 180).map((d) => ({
       date: d,
       value: counts.get(d) || 0,
@@ -1740,26 +1947,36 @@ function DetailModal({
   if (services?.rtdb)
     svcItems.push({ label: "Realtime DB", value: services.rtdb.count.toLocaleString() });
 
+  useModalBehaviour(onClose);
   return (
     <div
-      className="overlay-in fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[rgba(12,10,9,.66)] p-[18px] backdrop-blur-[6px] sm:py-9"
+      className={`overlay-in fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-[rgba(12,10,9,.66)] backdrop-blur-[6px] ${overlayPad} sm:py-9`}
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={project.name}
     >
       <div
-        className="modal-in w-full max-w-[680px] rounded-[20px] border border-line3 p-[26px] shadow-pop"
+        className="modal-in w-full min-w-0 max-w-[680px] rounded-[20px] border border-line3 p-4 shadow-pop sm:p-[26px]"
         style={{ background: "linear-gradient(180deg,#232019,#1c1916)" }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3.5">
           <div className="min-w-0">
-            <div className="truncate text-[21px] font-semibold tracking-[-.02em] text-ink">
+            <div
+              className="truncate text-[19px] font-semibold tracking-[-.02em] text-ink sm:text-[21px]"
+              title={project.name}
+            >
               {project.name}
             </div>
-            <div className="mt-[5px] flex items-center gap-2.5">
-              <span className="truncate font-mono text-[11.5px] text-faint">
+            <div className="mt-[5px] flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <span
+                className="min-w-0 max-w-full truncate font-mono text-[11.5px] text-faint"
+                title={project.id}
+              >
                 {project.id}
               </span>
-              <CopyButton text={project.id} />
+              <CopyButton text={project.id} className="shrink-0" />
               {online !== null && (
                 <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-tile px-2.5 py-[3px] text-[11px] font-medium text-muted">
                   <span
@@ -1777,40 +1994,52 @@ function DetailModal({
               href={consoleUrl(project.id)}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-[9px] border border-line3 px-[11px] py-[7px] text-xs font-medium text-muted hover:text-ink"
+              className={`hidden rounded-[9px] border border-line3 px-[11px] py-[7px] text-xs font-medium text-muted hover:text-ink sm:inline-block ${focusRing}`}
             >
               Console ↗
             </a>
             <button
               onClick={onClose}
-              className="rounded-[9px] border border-line3 px-[11px] py-[7px] text-xs font-medium text-muted hover:text-ink"
+              className={`grid min-h-[40px] place-items-center rounded-[9px] border border-line3 px-[13px] py-[7px] text-xs font-medium text-muted hover:text-ink sm:min-h-0 [@media(pointer:coarse)]:min-h-[40px] ${focusRing}`}
             >
               Close
             </button>
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-3 gap-[11px]">
+        <div className="mt-5 grid grid-cols-3 gap-2 sm:gap-[11px]">
           <TileStat
             label="Users"
-            value={project.userCount?.toLocaleString() ?? "—"}
+            value={tileNum(project.userCount)}
+            title={project.userCount?.toLocaleString()}
           />
           <TileStat
             label="Documents"
-            value={project.firestore?.totalDocuments.toLocaleString() ?? "—"}
+            value={tileNum(project.firestore?.totalDocuments)}
+            title={project.firestore?.totalDocuments.toLocaleString()}
           />
           <TileStat
             label="Active · 28d"
-            value={t?.totals.activeUsers.toLocaleString() ?? "—"}
+            value={tileNum(t?.totals.activeUsers)}
+            title={t?.totals.activeUsers.toLocaleString()}
             accent
           />
         </div>
+        {/* Console link moves here on phones so the header row has room. */}
+        <a
+          href={consoleUrl(project.id)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`mt-3 inline-block py-1.5 text-[12px] font-medium text-faint hover:text-ink sm:hidden ${focusRing}`}
+        >
+          Open in Firebase console ↗
+        </a>
 
         {/* the headline chart — traffic first, signups on the same date axis */}
         {(hasActive || hasSignups) && (
           <div className="mt-6">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2.5">
-              <SectionLabel>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+              <SectionLabel flush>
                 {metric === "signups"
                   ? `Signups · new accounts${
                       breakdown?.capped ? " · recent 500" : ""
@@ -2067,12 +2296,15 @@ function DetailModal({
               {project.firestore.collections.slice(0, 10).map((c) => (
                 <div
                   key={c.name}
-                  className="flex items-center justify-between border-b border-[#26221d] py-[9px]"
+                  className="flex items-center justify-between gap-3 border-b border-[#26221d] py-[9px]"
                 >
-                  <span className="font-mono text-[12px] text-muted">
+                  <span
+                    className="min-w-0 truncate font-mono text-[12px] text-muted"
+                    title={c.name}
+                  >
                     {c.name}
                   </span>
-                  <span className="font-mono text-[12px] font-medium tabular-nums text-ink">
+                  <span className="shrink-0 font-mono text-[12px] font-medium tabular-nums text-ink">
                     {c.count?.toLocaleString() ?? "—"}
                   </span>
                 </div>
@@ -2088,10 +2320,11 @@ function DetailModal({
               {project.apps.map((a) => (
                 <span
                   key={a.id}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-line bg-panel2 px-2 py-1 text-[11px] text-muted"
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-line bg-panel2 px-2 py-1 text-[11px] text-muted"
+                  title={a.name}
                 >
                   <PlatformBadge platform={a.platform} />
-                  {a.name}
+                  <span className="min-w-0 truncate">{a.name}</span>
                 </span>
               ))}
             </div>
@@ -2100,6 +2333,13 @@ function DetailModal({
       </div>
     </div>
   );
+}
+
+// Modal stat tiles are a third of a phone's width: exact counts up to 99,999,
+// compact above that (full number in the tooltip), "—" when unknown.
+function tileNum(n: number | null | undefined) {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  return n >= 100_000 ? compact(n) : n.toLocaleString();
 }
 
 const GITHUB_URL = "https://github.com/russkiih/aerie";
@@ -2117,30 +2357,31 @@ function Landing({
     <div className="mx-auto w-full max-w-6xl px-5 pb-20 pt-6 sm:px-8">
       {/* nav */}
       <header className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-[13px]">
+        <div className="flex min-w-0 items-center gap-[13px]">
           <Logo />
-          <div className="leading-none">
+          <div className="min-w-0 leading-none">
             <div className="text-[17px] font-semibold tracking-[-.015em] text-ink">
               Aerie
             </div>
-            <div className="mt-[3px] font-mono text-[10.5px] font-medium tracking-[.03em] text-faint">
+            {/* Hidden on phones: logo + tagline + two buttons overflowed 360px. */}
+            <div className="mt-[3px] hidden truncate font-mono text-[10.5px] font-medium tracking-[.03em] text-faint min-[420px]:block">
               open source · your Firebase estate
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-[9px]">
+        <div className="flex shrink-0 items-center gap-[9px]">
           <a
             href={GITHUB_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded-[10px] border border-line bg-panel px-[13px] py-2 text-xs font-medium text-muted transition-colors hover:border-[#4a4239] hover:bg-[#282420] hover:text-ink"
+            className={`${headerBtn} inline-flex items-center`}
           >
             GitHub ↗
           </a>
           <button
             onClick={onConnect}
             disabled={!configured}
-            className="rounded-[10px] bg-accent px-[13px] py-2 text-xs font-semibold text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
+            className={`rounded-[10px] bg-accent px-[13px] py-2 text-xs font-semibold text-paper transition-opacity hover:opacity-90 disabled:opacity-40 [@media(pointer:coarse)]:min-h-[40px] ${focusRing}`}
           >
             Sign in
           </button>
