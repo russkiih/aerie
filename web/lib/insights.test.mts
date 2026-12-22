@@ -174,3 +174,17 @@ test("a project can map its own event names, and trials are never paid", () => {
   assert.doesNotMatch(names(), /subscribe|trial/);
   assert.equal(make({ events: [["subscribe", 50, 50]] }).funnel.steps[3].users, null);
 });
+
+test("a long mapped event name still matches", () => {
+  const name = "user_completed_signup_step2";
+  const brief = buildBrief({
+    id: "d", name: "D", now: NOW, eventMap: { signup: name },
+    reports: [[daily(() => 20)], [
+      { rows: [row(["cur"], [500]), row(["base"], [500])] },
+      { rows: [row([name, "cur"], [40]), row([name, "base"], [40])] },
+      { rows: [row(["google"], [500])] }, { rows: [row(["google", name], [40])] },
+    ]],
+  });
+  assert.equal(brief.funnel.steps[1].users, 40);
+  assert.equal(brief.funnel.sources[0].signup, 40);
+});

@@ -147,12 +147,13 @@ const val = (r, i) => Number(r?.metricValues?.[i]?.value || 0);
 const dim = (r, i) => String(r?.dimensionValues?.[i]?.value ?? "");
 
 // Rows of a two-range report: GA4 appends the range name as the last dimension.
-function splitRows(report) {
+// Event names are the project's own code, matched exactly, so they skip masking.
+function splitRows(report, clean = cleanLabel) {
   const out = new Map();
   for (const r of report?.rows || []) {
     const n = r.dimensionValues?.length || 0;
     const range = dim(r, n - 1);
-    const label = n > 1 ? cleanLabel(dim(r, 0)) : "";
+    const label = n > 1 ? clean(dim(r, 0)) : "";
     const row = out.get(label) || { label, cur: 0, base: 0, curEngaged: 0, baseEngaged: 0 };
     const k = range === "base" ? "base" : "cur";
     row[k] += val(r, 0);
@@ -310,7 +311,7 @@ function pickEvents(rows, eventMap) {
 function readFunnel(reports, authSignups, eventMap) {
   const [totals, events, bySource, bySourceEvent] = reports;
   const t = splitRows(totals)[0] || { cur: 0, base: 0 };
-  const rows = splitRows(events);
+  const rows = splitRows(events, String);
   const picked = pickEvents(rows, eventMap);
   const steps = STEP_KEYS.map((key) => {
     if (key === "visit")
