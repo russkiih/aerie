@@ -376,9 +376,10 @@ test("a checkout event mapped to paid is flagged, a payment is not", () => {
 type Place = [string, string, number, number, number, number, number, number];
 const extra = (places: Place[], since: [string, number][] = [], signups: [string, string, number][] = []) => [
   { rows: places.flatMap(([s, c, n, p, e, sec]) => [row([s, c, "cur"], [n, n * e, n * sec, n]), row([s, c, "base"], [p, p * e, p * sec, p])]) },
-  { rows: places.flatMap(([s, c, , , e, sec, w, b]) => [row([s, c, "cur"], [w, w * e, w * sec]), row([s, c, "weeks12"], [b * 2, b * 2 * e, b * 2 * sec]), row([s, c, "week3"], [b, b * e, b * sec]), row([s, c, "week4"], [b, b * e, b * sec])]) },
+  { rows: places.flatMap(([s, c, , , e, sec, w, b]) => [row([s, c, "cur"], [w, w * e, w * sec]), row([s, c, "week1"], [b, b * e, b * sec]), row([s, c, "week2"], [b, b * e, b * sec]), row([s, c, "week3"], [b, b * e, b * sec]), row([s, c, "week4"], [b, b * e, b * sec])]) },
   { rows: since.map(([n, ago]) => row([n, key(ago)], [3])) },
   { rows: signups.map(([s, c, n]) => row([s, c, "cur"], [n])) },
+  { rows: [] as object[] }, // week 4; the tests keep it with the others
 ];
 const withPlaces = (places: Place[], o: { days?: (a: number) => number; source?: Seg[]; users?: [number, number]; events?: [string, number, number][]; since?: [string, number][] } = {}) =>
   buildBrief({ id: "d", name: "D", now: NOW, reports: [
@@ -457,7 +458,7 @@ type Week = [string, string, number, number, number, number];
 const weekly = (rows: Week[], days: (a: number) => number, source: Seg[], signups: [string, string, number][] = []) => {
   const x = extra([], [], signups);
   x[0] = { rows: rows.flatMap(([s, c, n, sec, p, psec]) => [row([s, c, "cur"], [n + p * 3, 0, n * sec + p * 3 * psec, n + p * 3]), row([s, c, "base"], [p * 4, 0, p * 4 * psec, p * 4])]) };
-  x[1] = { rows: rows.flatMap(([s, c, n, sec, p, psec]) => [row([s, c, "cur"], [n, 0, n * sec]), ...["weeks12", "week3", "week4"].map((w, i) => row([s, c, w], [p * (i ? 1 : 2), 0, p * (i ? 1 : 2) * psec]))]) };
+  x[1] = { rows: rows.flatMap(([s, c, n, sec, p, psec]) => [row([s, c, "cur"], [n, 0, n * sec]), ...["week1", "week2", "week3", "week4"].map((w) => row([s, c, w], [p, 0, p * psec]))]) };
   return buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(days), seg(source), seg([]), seg([]), seg([])], [{ rows: [row(["cur"], [2000]), row(["base"], [2000])] }, {}, {}, {}, {}], x] });
 };
 
@@ -527,7 +528,7 @@ test("phone numbers and mixed codes in paths are masked, plain words are not", (
 test("a group flagged over the month is flagged in a quiet week too", () => {
   // Only 4 visits with time on the page in the weekly rows, 12 in the month.
   const x = extra([["google", "Rome", 12, 12, 0.5, 60, 12, 12], ["(direct)", "Farville", 40, 0, 0.8, 0, 6, 14]]);
-  x[1] = { rows: [row(["google", "Rome", "cur"], [4, 2, 240]), row(["(direct)", "Farville", "cur"], [6, 4, 0]), row(["(direct)", "Farville", "weeks12"], [28, 20, 0])] };
+  x[1] = { rows: [row(["google", "Rome", "cur"], [4, 2, 240]), row(["(direct)", "Farville", "cur"], [6, 4, 0]), row(["(direct)", "Farville", "week1"], [28, 20, 0])] };
   const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 5), {}, {}, {}, {}], [{ rows: [row(["cur"], [52]), row(["base"], [12])] }, {}, {}, {}, {}], x] });
   assert.match(b.quality[0], /do not look automated/);
 });
@@ -536,7 +537,7 @@ test("a few automated visits do not turn a normal swing into news", () => {
   // Quiet weeks of 100, one launch week of 1,000; 10 automated visits in week 3.
   const x = extra([["google", "Austin", 100, 45, 0.5, 45, 100, 100]]);
   x[1] = { rows: [
-    row(["google", "Austin", "cur"], [100, 50, 4500]), row(["google", "Austin", "weeks12"], [1100, 550, 49500]),
+    row(["google", "Austin", "cur"], [100, 50, 4500]), row(["google", "Austin", "week1"], [1000, 500, 45000]), row(["google", "Austin", "week2"], [100, 50, 4500]),
     row(["google", "Austin", "week3"], [100, 50, 4500]), row(["google", "Austin", "week4"], [100, 50, 4500]),
     row(["(direct)", "Farville", "week3"], [10, 0, 0]),
   ] };
@@ -571,4 +572,60 @@ test("ordinary weeks are called a change at most about 1 time in 20", () => {
     }
     assert.ok(alarms <= 65, `${alarms} of 1000 at a swing of ${swing}`);
   }
+});
+
+test("a source named after an object's insides changes nothing", () => {
+  for (const name of ["__proto__", "constructor"]) {
+    const b = weekly([["google", "Paris", 210, 60, 210, 60], [name, "Farville", 40, 0, 0, 0]], () => 30, [["google", 210, 210], [name, 40, 0]]);
+    assert.equal(b.funnel.automated?.users, 40);
+    assert.equal(Object.keys({}).length, 0);
+    assert.equal(({} as any).cur, undefined);
+    assert.equal((Object as any).cur, undefined);
+  }
+});
+
+test("steady automated visits do not change the verdict on spiky people", () => {
+  const people = [64,96,131,132,43,45,124,65,32,118,154,160,85,93,95,176,108,62,117,67,77,63,55,135,82,106,51,78,56,207,87,277,97,160,81];
+  const at = (a: number) => people[35 - a];
+  const wk = (w: number) => people.slice(35 - 7 * (w + 1), 35 - 7 * w).reduce((s, v) => s + v, 0);
+  for (const bots of [0, 100, 400]) {
+    const x = extra([["google", "Madrid", 1000, 1000, 0.5, 60, 0, 0], ["(direct)", "Farville", bots * 28, bots * 28, 0, 1, 0, 0]]);
+    x[1] = { rows: ["cur", "week1", "week2", "week3", "week4"].flatMap((r, w) => [row(["google", "Madrid", r], [wk(w), 0, wk(w) * 60]), ...(bots ? [row(["(direct)", "Farville", r], [bots * 7, 0, bots * 7])] : [])]) };
+    const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => at(a) + bots), {}, {}, {}, {}], [{ rows: [row(["cur"], [20000]), row(["base"], [20000])] }, {}, {}, {}, {}], x] });
+    assert.equal(b.status, "steady", `${bots} bots a day: ${b.headline}`);
+  }
+});
+
+test("a burst of automated visits last week does not hide people halving", () => {
+  const x = extra([["google", "Madrid", 2450, 2800, 0.5, 60, 0, 0], ["(direct)", "Farville", 1400, 0, 0, 1, 0, 0]]);
+  x[1] = { rows: [...["cur", "week1", "week2", "week3", "week4"].map((r, w) => row(["google", "Madrid", r], [w ? 700 : 350, 0, 42000])), row(["(direct)", "Farville", "week1"], [1400, 0, 1400])] };
+  for (const burst of [(a: number) => (a > 7 && a <= 14 ? 200 : 0), (a: number) => (a === 10 ? 1400 : 0)]) {
+    const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 7 ? 50 : 100) + burst(a)), {}, {}, {}, {}], [{ rows: [row(["cur"], [3850]), row(["base"], [2800])] }, {}, {}, {}, {}], x] });
+    assert.match(b.headline, /do not look automated are down 50%/);
+  }
+});
+
+test("nobody left is urgent, with or without machines", () => {
+  const dead = weekly([["google", "Paris", 0, 0, 280, 60], ["(direct)", "Farville", 0, 0, 420, 1]], (a) => (a <= 7 ? 0 : 100), [["google", 0, 280], ["(direct)", 0, 420]]);
+  assert.match(dead.headline, /^Visits stopped/);
+  assert.match(dead.action.text, /^Open the site now/);
+  const left = weekly([["google", "Paris", 0, 0, 420, 60], ["(direct)", "Farville", 420, 1, 420, 1]], (a) => (a <= 7 ? 60 : 120), [["google", 0, 420], ["(direct)", 420, 420]]);
+  assert.match(left.headline, /down 100%/);
+  assert.match(left.action.text, /^Open the site now/);
+});
+
+test("a source that carries the whole rise is named next to a few automated visits", () => {
+  const b = weekly([["google", "Berlin", 490, 60, 210, 60], ["(direct)", "Paris", 140, 60, 140, 60], ["(direct)", "Farville", 140, 1, 0, 0]],
+    (a) => (a <= 7 ? 110 : 50), [["google", 490, 210], ["(direct)", 280, 140]]);
+  assert.equal(b.driver?.label, "google");
+});
+
+test("short visits by returning people are not automated in the weekly view either", () => {
+  const b = weekly([["google", "Paris", 300, 60, 300, 60], ["(direct)", "Rome", 500, 4, 200, 4]], (a) => (a <= 7 ? 800 / 7 : 500 / 7), [["google", 300, 300], ["(direct)", 500, 200]]);
+  assert.match(b.headline, /automated/); // one visit each: machines
+  const x: any[] = extra([["google", "Paris", 1200, 1200, 0.5, 60, 0, 0]]);
+  x[0].rows.push(row(["(direct)", "Rome", "cur"], [1100, 100, 4400, 180]), row(["(direct)", "Rome", "base"], [800, 80, 3200, 130]));
+  x[1] = { rows: ["cur", "week1", "week2", "week3", "week4"].flatMap((r) => [row(["google", "Paris", r], [300, 150, 18000, 300]), row(["(direct)", "Rome", r], [r === "cur" ? 500 : 200, 20, r === "cur" ? 2000 : 800, r === "cur" ? 83 : 33])]) };
+  const c = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 7 ? 800 / 7 : 500 / 7)), seg([["google", 300, 300], ["(direct)", 500, 200]]), seg([]), seg([]), seg([])], [{ rows: [row(["cur"], [1400]), row(["base"], [1400])] }, {}, {}, {}, {}], x] });
+  assert.doesNotMatch(c.headline + c.action.text, /automated/);
 });

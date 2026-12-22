@@ -132,7 +132,7 @@ function insightReport(b, r) {
       metadata,
       rows: groups.flatMap(([s, c, m, p, w, n, e, sec]) => month
         ? [row([s, c, "cur"], cells(m, e, sec)), row([s, c, "base"], cells(p, e, sec))]
-        : [row([s, c, "cur"], cells(w, e, sec)), row([s, c, "weeks12"], cells(n * 2, e, sec)), row([s, c, "week3"], cells(n, e, sec)), row([s, c, "week4"], cells(n, e, sec))]),
+        : [row([s, c, "cur"], cells(w, e, sec)), ...["week1", "week2", "week3", "week4"].filter((w) => r.dateRanges.some((x) => x.name === w)).map((w) => row([s, c, w], cells(n, e, sec)))]),
     };
   }
   if (dims.join() === "eventName,date") return { metadata, rows: [] };
