@@ -770,3 +770,18 @@ test("two months are only compared when automated visits are left out of both", 
   assert.equal(brief(56, [60, 3200, 200]).dropoff?.worse, true);
   assert.equal(brief(56, [60, 3200, 200]).dropoff?.previousRate, 0.125);
 });
+
+test("signups that stopped are named even when only machines are left", () => {
+  const brief = (now: number, before: number) => buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 28 ? 60 : 110)), {}, {}, {}, {}],
+    [{ rows: [row(["cur"], [1700]), row(["base"], [3000])] }, { rows: [row(["sign_up", "cur"], [now]), row(["sign_up", "base"], [before])] }, {}, {}, {}],
+    extra([["(direct)", "Farville", 1700, 1700, 0, 1, 0, 0], ["google", "Rome", 0, 1300, 0.6, 60, 0, 0]])] });
+  for (const now of [0, 5]) assert.match(brief(now, 120).action.text, new RegExp(`^Check that the site still sends “sign_up”: 120 people did it in the 28 days before, ${now} now`));
+  assert.equal(buildEstateBrief([brief(0, 120)]).top?.action.priority, 81);
+  assert.doesNotMatch(brief(0, 8).action.text, /still sends/);
+});
+
+test("a wide swing is compared with the weeks before, in finished words", () => {
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 7 || (a > 14 && a <= 21) ? 60 : 110)), {}, {}, {}, {}], [{ rows: [row(["cur"], [900])] }, {}, {}, {}, {}]] });
+  assert.match(b.headline, /That is within the range of the last 4 weeks\.$/);
+  assert.doesNotMatch(JSON.stringify([b, buildEstateBrief([b]), buildPrompt([b])]), /\$\{|undefined|NaN/);
+});

@@ -837,7 +837,7 @@ export function buildBrief(input) {
   else if (status === "change")
     headline = `Visits are ${change.direction} ${n0(Math.abs(change.pct ?? 0))}%: ${n0(change.current)} this week, against ${n0(change.normal)} in a normal week.`;
   else if (Math.abs(change.pct ?? 0) >= 15)
-    headline = `${n0(change.current)} visits this week, against the usual ${n0(change.normal)}. ${change.late ? "The last day or two may still be arriving." : change.current >= change.low && change.current <= change.high ? "That is within this project's normal swings."
+    headline = `${n0(change.current)} visits this week, against the usual ${n0(change.normal)}. ${change.late ? "The last day or two may still be arriving." : change.current >= change.low && change.current <= change.high ? `That is within the range of the last ${change.weeks} weeks.`
       : `That is ${change.direction === "up" ? "more" : "fewer"} than any of the last ${change.weeks} weeks, but not by enough to be sure it is a real change.`}`;
   else headline = `A normal number of visits: ${n0(change.current)}, against the usual ${n0(change.normal)}.`;
 
@@ -900,7 +900,7 @@ export function buildBrief(input) {
   // Mostly visits that lasted next to no time, and the rest reads as much as
   // ever: look before chasing it, and after anything that is clearly broken.
   const slight = !!short && change.direction === "down" && !(time && time.current < time.normal * 0.6);
-  if (slight) act(60, "Before chasing this drop, check below that signups and engaged visits are at their usual level: most of what went away lasted next to no time.", "visits");
+  if (slight) act(60, "Before chasing this drop, check below that signups are at their usual level: most of what went away lasted next to no time.", "visits");
   else if (change.unusual && change.direction === "down")
     act(85, driver
       ? driver.dimension === "page" ? `Open “${driver.label}” and check that it loads, still ranks and is still linked.`
@@ -912,6 +912,11 @@ export function buildBrief(input) {
   // More visitors alone make a rate fall. A step is only suspect when fewer
   // people did it, too.
   const broke = dropoff?.worse && dropoff.toUsers < target.previous * 0.85;
+  // A step that all but stopped needs no rate, so it also shows when hardly
+  // any visitors are left to work one out from.
+  const ended = funnel.steps.slice(1).find((x) => x.event && !x.since && x.previous >= 20 && x.users != null && x.users <= x.previous * 0.1);
+  if (ended)
+    act(81, `Check that the site still sends “${ended.event}”: ${n0(ended.previous)} people did it in the 28 days before, ${n0(ended.users)} now. If it does, go through that step yourself.`, "funnel");
   if (broke && target.event &&
     (dropoff.toUsers === 0 || (dropoff.to === "signup" && authSignups != null && authSignups >= 10 && target.users < authSignups * 0.7)))
     act(80, `Check that the site still sends “${target.event}”: ${n0(target.previous)} people did it in the 28 days before, ${n0(target.users)} now. If it does, go through that step yourself.`, "funnel");
