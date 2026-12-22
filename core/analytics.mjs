@@ -406,8 +406,6 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
     };
   }
 
-  // The funnel tool reads only the second batch; the trend is not in its answer.
-
   async function funnel(projectId, events) {
     checkEvents(events);
     const { project, property } = await resolve(projectId);

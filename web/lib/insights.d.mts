@@ -93,6 +93,8 @@ export interface Brief {
     shortShare: number | null;
     /** Total time on the site fell far below normal while visits did not. */
     timeFell: boolean;
+    /** Engaged visits all but stopped while visits did not (and time did not show it). */
+    engagedFell: boolean;
   };
   driver: {
     dimension: DimensionKey;

@@ -754,3 +754,19 @@ test("very short visits leaving comes after a broken signup, and is not chased",
   assert.match(brief(100).action.text, /^Before chasing this drop/);
   assert.match(brief(20).action.text, /yourself today/);
 });
+
+test("people gone behind machines that never record a second", () => {
+  const rows = Array.from({ length: 56 }, (_, i) => i + 1).map((a) => row([key(a)], a <= 7 ? [570, 0, 0] : [627, 28, 1600]));
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[{ rows }, {}, {}, {}, {}], [{ rows: [row(["cur"], [2500])] }, {}, {}, {}, {}], extra([["google", "Rome", 200, 230, 0.5, 60, 0, 60]])] });
+  assert.match(b.headline, /Engaged visits fell from 196 to 0\./);
+  assert.match(b.action.text, /^Open the site now and go through it once: it had 0 engaged visits, against 196/);
+  assert.equal(b.change.engagedFell, true);
+  assert.match(buildEstateBrief([b]).headline, /Engaged visits all but stopped on D/);
+});
+
+test("few people beside many machines: a swing in time is not news", () => {
+  const rows = Array.from({ length: 56 }, (_, i) => i + 1).map((a) => row([key(a)], [45, 1.5, a <= 7 ? 70 : 200]));
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[{ rows }, {}, {}, {}, {}], [{}, {}, {}, {}, {}], extra([])] });
+  assert.equal(b.change.timeFell, false);
+  assert.equal(b.change.engagedFell, false);
+});
