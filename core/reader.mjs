@@ -26,14 +26,16 @@ function fb(args) {
   try {
     const start = out.indexOf("{");
     if (start < 0) throw new Error("no JSON in firebase output");
-    return JSON.parse(out.slice(start));
+    const answer = JSON.parse(out.slice(start));
+    if (answer.status === "error") throw new Error("firebase reported an error");
+    return answer;
   } catch {
     throw new SafeError("The Firebase CLI gave an answer Aerie could not read. Update it with `npm install -g firebase-tools`.");
   }
 }
 
 const platformOf = (p) =>
-  ({ WEB: "web", IOS: "ios", ANDROID: "android" }[p] || String(p).toLowerCase());
+  String(p).toLowerCase();
 
 export function listProjects({ includeSelf = false } = {}) {
   const res = fb(["projects:list"]);

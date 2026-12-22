@@ -5,8 +5,8 @@ your own Google Analytics numbers.
 
 **This works on a computer** (Claude Desktop or Claude Code). It does not work in
 the Claude phone app or on claude.ai in a browser, because the connection runs on
-your computer. An **Ask Claude** copy button for phones comes with the next
-site release.
+your computer. On a phone, use the **Ask Claude** copy button in Aerie and paste
+into Claude.
 
 **Where your data goes:** from Google to your computer, then into your Claude
 chat. Aerie's servers see neither your Google sign-in nor your numbers. Emails,

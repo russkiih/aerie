@@ -140,16 +140,17 @@ test("compare uses whole-period uniques, adjacent ranges and correct maths", asy
 test("a project's own event names reach the request and the funnel", async () => {
   const ga = (_, body) => {
     const r = emptyBatch(body);
+    if (body.requests.length < 2) return reply(r); // the daily numbers alone
     r.reports[0].rows = [row(["cur"], [100]), row(["base"], [90])];
     r.reports[1].rows = [row(["workspace_created", "cur"], [20]), row(["workspace_created", "base"], [15])];
     return reply(r);
   };
   const { analytics, gaCalls } = setup({ ga });
   const out = await analytics.funnel("demo-one", { signup: "workspace_created" });
-  assert.match(JSON.stringify(gaCalls()[0].body), /workspace_created/);
+  assert.match(JSON.stringify(gaCalls().map((c) => c.body)), /workspace_created/);
   assert.deepEqual(out.steps.map((s) => s.users), [100, 20, null, null]);
   await analytics.brief("demo-one", { signup: "workspace_created" });
-  assert.equal(gaCalls().filter((c) => JSON.stringify(c.body).includes("workspace_created")).length, 2);
+  assert.equal(gaCalls().filter((c) => JSON.stringify(c.body).includes("workspace_created")).length, 4);
 });
 
 test("realtime returns names and counts only", async () => {
@@ -174,6 +175,7 @@ test("a long event name with digits is counted, not refused", async () => {
   const name = "userCompletedSignupStep2OfCheckout";
   const ga = (_, body) => {
     const r = emptyBatch(body);
+    if (body.requests.length < 2) return reply(r); // the daily numbers alone
     r.reports[0].rows = [row(["cur"], [100]), row(["base"], [90])];
     r.reports[1].rows = [row([name, "cur"], [20]), row([name, "base"], [15])];
     return reply(r);
@@ -216,6 +218,7 @@ test("top reads every page before merging masked rows", async () => {
 test("brief and funnel pass on Google's notes and say when sources were cut", async () => {
   const ga = (_, body) => {
     const r = emptyBatch(body);
+    if (body.requests.length < 2) return reply(r); // the daily numbers alone
     if (body.requests[0].dimensions) r.reports[1].metadata = { dataLossFromOtherRow: true };
     else {
       r.reports[1].metadata = { subjectToThresholding: true };
@@ -283,4 +286,21 @@ test("compare never turns a withheld period into 0 or -100%", async () => {
   const { analytics } = setup({ ga: () => reply({ kind, metadata: { subjectToThresholding: true }, rows: [row(["previous"], [100, 1, 2, 3, 4])] }) });
   const { metrics } = await analytics.compare("demo-one", 7);
   assert.deepEqual(metrics.users, { current: null, previous: 100, change: null, changePercent: null });
+});
+
+test("a funnel on a site that stopped measuring time calls nobody automated", async () => {
+  const ga = (_, body) => {
+    const r = emptyBatch(body);
+    body.requests.forEach((q, i) => {
+      const names = (q.dimensions || []).map((d) => d.name).join();
+      if (names === "date") r.reports[i].rows = Array.from({ length: 56 }, (_, n) => row([key(n + 1)], [40, 20, n < 40 ? 0 : 2000]));
+      else if (names === "firstUserSource,city" || names === "sessionSource,city")
+        r.reports[i].rows = [row(["google", "Rome", "cur"], [1100, 500, 0, 1000]), row(["google", "Rome", "base"], [1100, 500, 24000, 1000])];
+      else if (!names) r.reports[i].rows = [row(["cur"], [1000]), row(["base"], [1000])];
+    });
+    return reply(r);
+  };
+  const out = await setup({ ga }).analytics.funnel("demo-one");
+  assert.equal(out.automated, null);
+  assert.match(out.checks.join(" "), /no time on the site was recorded/);
 });

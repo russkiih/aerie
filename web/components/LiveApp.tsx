@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteFooter } from "@/components/SiteFooter";
+import { EstateBrief, ProjectBrief } from "@/components/Brief";
+import { clearBriefs } from "@/lib/insights-live";
 import { recordUserCounts } from "@/lib/user-deltas";
 import { lastEmail, readHidden, rememberEmail, setProjectHidden, showAllHidden, splitHidden } from "@/lib/hidden-projects";
 import {
@@ -17,10 +19,12 @@ import {
   fetchProjects,
   loadProject,
   fetchAuthBreakdown,
+  estateTotals,
+  isExpectedError,
+  yesterdayIn,
   fetchProjectServices,
   fetchTrafficBreakdown,
   fetchRealtimeUsers,
-  ymd,
   nDatesEndingAt,
   liveErrors,
   resetLiveErrors,
@@ -180,6 +184,8 @@ const RANGES: TrafficRange[] = [7, 28, 90];
 // Slice a continuous daily series into the current window and the preceding
 // window of equal length (for the comparison line). Slicing by count is robust
 // to any gaps in the aggregated series.
+const knownCompact = (v: number | null) => (v === null ? "—" : compact(v));
+
 function sliceRange<T>(series: T[], range: number) {
   return {
     current: series.slice(-range),
@@ -620,6 +626,7 @@ export default function LiveApp() {
   function disconnect() {
     runRef.current++;
     clearToken(token || undefined);
+    clearBriefs();
     setToken(null);
     forgetAccount();
     setProjects([]);
@@ -640,6 +647,7 @@ export default function LiveApp() {
       setError("");
       setDiag([]);
       resetLiveErrors();
+      clearBriefs();
       setPhase("loading");
       const next = await requestToken();
       if (!live()) return;
@@ -723,20 +731,8 @@ export default function LiveApp() {
 
   const totals = useMemo(() => {
     const projects = activeProjects;
-    const totalUsers = projects.reduce((s, p) => s + (p.userCount || 0), 0);
+    const known = estateTotals(projects);
     const totalApps = projects.reduce((s, p) => s + p.apps.length, 0);
-    const totalDocs = projects.reduce(
-      (s, p) => s + (p.firestore?.totalDocuments || 0),
-      0
-    );
-    const activeUsers = projects.reduce(
-      (s, p) => s + (p.traffic?.totals.activeUsers || 0),
-      0
-    );
-    const events = projects.reduce(
-      (s, p) => s + (p.traffic?.totals.events || 0),
-      0
-    );
     // account-wide daily series per metric, summed across every project's GA4
     // data — one continuous series the UI slices to the selected range.
     const acc = {
@@ -784,12 +780,9 @@ export default function LiveApp() {
       0
     );
     return {
-      totalUsers,
       totalApps,
-      totalDocs,
-      activeUsers,
+      known,
       newUsers,
-      events,
       trafficByMetric,
     };
   }, [activeProjects]);
@@ -981,6 +974,16 @@ export default function LiveApp() {
         </div>
       </header>
 
+      {phase === "ready" && token && (
+        <EstateBrief
+          projects={freeProjects}
+          token={token}
+          email={userEmail}
+          onOpen={(id) => setSelected(id)}
+          onReload={reloadProject}
+        />
+      )}
+
       <div className="grid grid-cols-2 gap-[13px] sm:grid-cols-3 lg:grid-cols-6">
         <Stat
           label="Projects"
@@ -989,19 +992,43 @@ export default function LiveApp() {
           accent
         />
         <Stat
-          label="Users"
-          value={totals.totalUsers.toLocaleString()}
-          sub="across estate"
+          label="Accounts"
+          value={totals.known.users.value?.toLocaleString() ?? "—"}
+          sub={
+            totals.known.users.missing
+              ? `${totals.known.users.missing} not loaded`
+              : "across estate"
+          }
           accent
         />
         <Stat
           label="Active"
-          value={compact(totals.activeUsers)}
-          sub="last 28 days"
+          value={knownCompact(totals.known.active28d.value)}
+          sub={
+            totals.known.active28d.missing
+              ? `28d · ${totals.known.active28d.missing} not loaded`
+              : "28d · sum of projects"
+          }
         />
-        <Stat label="Events" value={compact(totals.events)} sub="last 28 days" />
+        <Stat
+          label="Events"
+          value={knownCompact(totals.known.events28d.value)}
+          sub={
+            totals.known.events28d.missing
+              ? `28d · ${totals.known.events28d.missing} not loaded`
+              : "last 28 days"
+          }
+        />
         <Stat label="Apps" value={totals.totalApps} sub="web · iOS · Android" />
-        <Stat label="Documents" value={compact(totals.totalDocs)} sub="Firestore" />
+        <Stat
+          label="Documents"
+          value={knownCompact(totals.known.documents.value)}
+          sub={
+            totals.known.documents.missing
+              ? `${totals.known.documents.missing} not loaded`
+              : "Firestore"
+          }
+        />
       </div>
 
       {/* account-wide traffic */}
@@ -1152,7 +1179,7 @@ export default function LiveApp() {
         <div className={tabRailFluid} role="group" aria-label="Sort projects">
           {(
             [
-              ["users", "Users"],
+              ["users", "Accounts"],
               ["docs", "Docs"],
               ["traffic", "Traffic"],
               ["name", "A–Z"],
@@ -1239,7 +1266,7 @@ export default function LiveApp() {
                   )}
                   <div className="grid grid-cols-3 gap-2 border-t border-line2 pt-3.5">
                     <Mini
-                      label="Users"
+                      label="Accounts"
                       value={p.userCount}
                       delta={userDeltas[p.id]}
                     />
@@ -1367,7 +1394,7 @@ export default function LiveApp() {
           key={sel.id}
           project={sel}
           token={token}
-          email={email}
+          email={userEmail}
           onClose={() => setSelected(null)}
           pro={pro}
           onUpgrade={() => setShowUpgrade(true)}
@@ -1405,24 +1432,6 @@ export default function LiveApp() {
         />
       )}
     </div>
-  );
-}
-
-// "Service not enabled / not configured" is the normal state for projects that
-// don't use Firestore or Auth — not a real failure worth alarming the user.
-function isExpectedError(e: LiveError) {
-  const d = e.detail || "";
-  return (
-    // API disabled / never used
-    /has not been used in project|service_disabled|it is disabled|api is not enabled/i.test(
-      d
-    ) ||
-    // Auth not set up on the project
-    /configuration_not_found/i.test(d) ||
-    // Firestore enabled but no database created yet
-    /database \(default\) does not exist|add a cloud datastore or cloud firestore database/i.test(
-      d
-    )
   );
 }
 
@@ -1910,8 +1919,8 @@ function DetailModal({
 }: {
   project: LiveProject;
   token: string | null;
-  /** Whose plan pays for the included analyst. */
-  email?: string;
+  /** Whose plan pays for the included analyst, and whose event names apply. */
+  email: string | null;
   onClose: () => void;
   pro?: boolean;
   onUpgrade?: () => void;
@@ -1925,6 +1934,7 @@ function DetailModal({
   const [services, setServices] = useState<ProjectServices | null>(null);
   const [billing, setBilling] = useState<ProjectBilling | null>(null);
   const [sources, setSources] = useState<TrafficBreakdown | null>(null);
+  const [sourcesFailed, setSourcesFailed] = useState(false);
   const [online, setOnline] = useState<number | null>(null);
   const [chartMetric, setChartMetric] = useState<"active" | "signups">(
     "active"
@@ -1963,6 +1973,8 @@ function DetailModal({
         : null,
       traffic: t
         ? {
+            // activeUsers here is unique people; the daily list below can't
+            // be added up to it.
             totals28d: t.totals,
             dailyActiveUsers: t.series.slice(-range).map((p) => p.activeUsers),
             previousWindowActiveUsers: t.series
@@ -1973,11 +1985,14 @@ function DetailModal({
       sources,
       signInMethods: breakdown?.providers ?? null,
       signupsByMonth: breakdown?.signupsByMonth?.slice(-6) ?? null,
-      // Only the most recent 500 accounts were read: the oldest months above
+      signupsNote: breakdown
+        ? `The current month is still in progress: not comparable with full months. ${breakdown.anonymous} anonymous accounts are excluded.`
+        : undefined,
+      // Only the most recent accounts were read: the oldest months above
       // are partial counts, not real dips. Tell the analyst so it doesn't
       // report a "signup surge".
       signupsApproximate: breakdown?.capped
-        ? "Only the most recent 500 signups were read; the earliest month(s) listed are partial undercounts."
+        ? `Only the most recent ${breakdown.read} accounts were read; the earliest month(s) listed may be partial undercounts.`
         : undefined,
       services: services
         ? {
@@ -1994,7 +2009,7 @@ function DetailModal({
         await runAnalyst(aiKey, payload, (d) => setAiText((s) => s + d));
       } else {
         // Cloud Pro included analyst, on our key.
-        await runAnalystViaCloud(email, payload, (d) =>
+        await runAnalystViaCloud(email || undefined, payload, (d) =>
           setAiText((s) => s + d)
         );
       }
@@ -2018,9 +2033,12 @@ function DetailModal({
   useEffect(() => {
     let alive = true;
     setSources(null);
+    setSourcesFailed(false);
     if (token && t?.propertyId) {
       fetchTrafficBreakdown(token, t.propertyId, project.id, range).then((b) => {
-        if (alive) setSources(b);
+        if (!alive) return;
+        setSources(b);
+        setSourcesFailed(!b);
       });
     }
     return () => {
@@ -2051,7 +2069,10 @@ function DetailModal({
     let alive = true;
     if (token && (project.userCount || 0) > 0) {
       setLoadingBd(true);
-      fetchAuthBreakdown(token, project.id).then((b) => {
+      fetchAuthBreakdown(token, project.id, {
+        userCount: project.userCount,
+        timeZone: t?.timeZone,
+      }).then((b) => {
         if (alive) {
           setBreakdown(b);
           setLoadingBd(false);
@@ -2061,7 +2082,7 @@ function DetailModal({
     return () => {
       alive = false;
     };
-  }, [token, project.id, project.userCount]);
+  }, [token, project.id, project.userCount, t?.timeZone]);
 
   // Lazily read the rest of the estate (Functions, Storage, Hosting, RTDB) —
   // detail-only so the overview stays fast.
@@ -2106,16 +2127,13 @@ function DetailModal({
     date: p.date,
     value: p.activeUsers,
   }));
-  // Daily Auth signups on the same YYYYMMDD calendar as traffic, zero-filled,
-  // anchored to GA4's latest date (falls back to today when no traffic).
+  // Daily Auth signups on the same YYYYMMDD calendar as traffic, zero-filled.
   let signupsAll: { date: string; value: number }[] = [];
   if (breakdown?.signupsByDay?.length) {
     const counts = new Map(breakdown.signupsByDay.map((s) => [s.date, s.count]));
-    // No traffic to anchor on: end at yesterday, not today — today is still
-    // in progress and would draw as a fake drop at the end of the chart.
-    const anchor = t?.series.length
-      ? t.series[t.series.length - 1].date
-      : ymd(new Date(Date.now() - 86_400_000));
+    // End at the property's yesterday (today is still in progress). Not at
+    // GA4's latest date: that lags on quiet sites and would hide new signups.
+    const anchor = yesterdayIn(t?.timeZone);
     signupsAll = nDatesEndingAt(anchor, 180).map((d) => ({
       date: d,
       value: counts.get(d) || 0,
@@ -2136,7 +2154,7 @@ function DetailModal({
       : "active";
   const chartAll = metric === "signups" ? signupsAll : activeAll;
   const sliced = sliceRange(chartAll, range);
-  // Capped signups (only the newest 500 accounts were read): days up to the
+  // Capped signups (only the newest accounts were read): days up to the
   // oldest returned account's day are unknown, not zero. Trim them from the
   // current window and hide the compare line + % change when the previous
   // window reaches back into them.
@@ -2145,7 +2163,7 @@ function DetailModal({
       ? trimToKnown(
           sliced.current,
           sliced.compare,
-          breakdown?.capped ? breakdown.signupsByDay[0]?.date : null
+          breakdown?.knownAfter
         )
       : sliced;
   const winTotals = (t?.series || []).slice(-range).reduce(
@@ -2231,22 +2249,23 @@ function DetailModal({
 
         <div className="mt-5 grid grid-cols-3 gap-2 sm:gap-[11px]">
           <TileStat
-            label="Users"
+            label="Accounts"
             value={tileNum(project.userCount)}
             title={project.userCount?.toLocaleString()}
           />
           <TileStat
             label="Documents"
             value={tileNum(project.firestore?.totalDocuments)}
-            title={project.firestore?.totalDocuments.toLocaleString()}
+            title={project.firestore?.totalDocuments?.toLocaleString()}
           />
           <TileStat
             label="Active · 28d"
             value={tileNum(t?.totals.activeUsers)}
-            title={t?.totals.activeUsers.toLocaleString()}
+            title={t?.totals.activeUsers?.toLocaleString()}
             accent
           />
         </div>
+        <ProjectBrief project={project} token={token} email={email} />
         {/* Console link moves here on phones so the header row has room. */}
         <a
           href={consoleUrl(project.id)}
@@ -2264,8 +2283,10 @@ function DetailModal({
               <SectionLabel flush>
                 {metric === "signups"
                   ? `Signups · new accounts${
-                      breakdown?.capped ? " · recent 500" : ""
-                    }`
+                      breakdown?.knownAfter && breakdown.knownAfter >= signupsAll[0]?.date
+                        ? ` · recent ${breakdown.read.toLocaleString()}`
+                        : ""
+                    }${breakdown?.anonymous ? " · excl. anonymous" : ""}`
                   : "Traffic · active users"}
               </SectionLabel>
               <div className="flex flex-wrap items-center gap-2">
@@ -2293,13 +2314,29 @@ function DetailModal({
                 />
               </div>
             </div>
-            <TimeSeriesChart
-              height={150}
-              data={chartCurrent}
-              compare={chartCompare}
-              compareLabel={`Prev ${range}d`}
-            />
-            <SeriesSummary data={chartCurrent} compare={chartCompare} />
+            {chartCurrent.length === 0 ? (
+              // Signups come so fast that even the accounts we read cover
+              // less than one full day.
+              <p className="py-6 text-[12.5px] text-faint">
+                Too many new accounts to chart: the newest{" "}
+                {(breakdown?.read ?? 0).toLocaleString()} cover less than one
+                full day.
+              </p>
+            ) : (
+              <>
+                <TimeSeriesChart
+                  height={150}
+                  data={chartCurrent}
+                  compare={chartCompare}
+                  compareLabel={`Prev ${range}d`}
+                />
+                <SeriesSummary
+                  data={chartCurrent}
+                  compare={chartCompare}
+                  additive={metric === "signups"}
+                />
+              </>
+            )}
             {metric === "active" && t && (
               <Chips
                 className="mt-3 border-t border-line pt-3"
@@ -2438,7 +2475,13 @@ function DetailModal({
 
 
         {/* Vercel-style source breakdowns — where the traffic comes from */}
-        {t && sources === null && (
+        {t && sourcesFailed && (
+          <p role="alert" className="mt-6 text-[12.5px] text-warn">
+            Couldn&apos;t load pages, sources and events. Pick another range or
+            reopen this project to try again.
+          </p>
+        )}
+        {t && sources === null && !sourcesFailed && (
           <div className="mt-6 grid gap-[11px] sm:grid-cols-2">
             <div className="skeleton h-32 rounded-[13px]" />
             <div className="skeleton h-32 rounded-[13px]" />
@@ -2473,7 +2516,11 @@ function DetailModal({
               )}
               {/* all-time Auth provider mix, alongside the other breakdowns */}
               <BreakdownPanel
-                title="Sign-in methods · all time"
+                title={
+                  breakdown?.capped
+                    ? `Sign-in methods · recent ${breakdown.read.toLocaleString()}`
+                    : "Sign-in methods · all time"
+                }
                 rows={providerRows}
               />
             </div>

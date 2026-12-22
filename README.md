@@ -64,8 +64,10 @@ $19 month-to-month) unlocks unlimited projects and the hosted AI analyst.
 ### How the data is read (all client-side, read-only)
 
 - **Firebase Management API** — projects + apps.
-- **Identity Toolkit** (`accounts:query`) — user counts; per-project breakdowns
-  are pulled lazily on the detail view and aggregated in memory (never stored).
+- **Identity Toolkit** (`accounts:query`) — user counts. The weekly brief
+  also reads account records of projects that have Analytics, to count new
+  accounts; full breakdowns load on the detail view. Records stay in your
+  browser, only totals are kept, and nothing is stored.
 - **Firestore** (`listCollectionIds` + `runAggregationQuery`) — collection and
   document counts.
 - **GA4 Data API** (`runReport`) — active users, new users, events, views.
@@ -115,8 +117,8 @@ reads. Aerie's servers never see your Google sign-in or your numbers; the
 answers do go into your Claude chat.
 
 **Setup, step by step: [docs/connect-claude.md](docs/connect-claude.md)** (Claude
-Desktop and Claude Code). It does not work in the Claude phone app; an
-"Ask Claude" copy button for phones comes with the next site release.
+Desktop and Claude Code). It does not work in the Claude phone app; there, use
+the "Ask Claude" copy button in Aerie.
 
 | Tool | What it answers |
 | --- | --- |

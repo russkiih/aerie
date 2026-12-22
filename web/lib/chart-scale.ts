@@ -281,12 +281,16 @@ export function trimToKnown<T extends { date: string }>(
   };
 }
 
-/** Indices for `count` evenly spaced labels over n points (first and last). */
+/**
+ * Up to `count` label indices over n points, always the same number of days
+ * apart. Includes both ends when the span divides evenly; otherwise counts
+ * back from the latest day, so rounding never makes gaps like 7/7/6/7.
+ */
 export function xLabelIndices(n: number, count: number): number[] {
   if (n <= 0 || count <= 0) return [];
-  if (n === 1 || count === 1) return [n === 1 ? 0 : n - 1];
-  const steps = Math.min(count, n) - 1;
-  const out = new Set<number>();
-  for (let s = 0; s <= steps; s++) out.add(Math.round((s / steps) * (n - 1)));
-  return Array.from(out);
+  if (n === 1 || count === 1) return [n - 1];
+  const step = Math.ceil((n - 1) / (Math.min(count, n) - 1));
+  const out: number[] = [];
+  for (let i = n - 1; i >= 0; i -= step) out.unshift(i);
+  return out;
 }

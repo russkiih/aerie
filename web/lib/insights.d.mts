@@ -14,6 +14,8 @@ export interface FunnelStep {
   /** People who did this in the last 28 days. null = not tracked. */
   users: number | null;
   previous: number | null;
+  /** YYYYMMDD when tracking of this step clearly began inside the window. */
+  since?: string | null;
   event: string | null;
   /** missing = no such event; unread = the answer was incomplete. */
   from: "analytics" | "auth" | "missing" | "unread";
@@ -21,6 +23,8 @@ export interface FunnelStep {
 export interface SourceRow {
   source: string;
   visit: number;
+  /** About how many of these look automated. null = could not be checked. */
+  automated: number | null;
   signup: number | null;
   activation: number | null;
   paid: number | null;
@@ -31,13 +35,25 @@ export interface Funnel {
   sources: SourceRow[];
   /** More sources than could be read, so `sources` is left empty. */
   tooManySources: boolean;
+  /** Visitors who look automated. null = could not be checked. */
+  automated: {
+    users: number;
+    of: number;
+    /** null = time was not measured then, so there is no telling. */
+    previous: number | null;
+    groups: { source: string; city: string; visits: number; users: number; engagedRate: number; secondsPerVisit: number }[];
+    /** The groups in words. null when there are none. */
+    text: string | null;
+  } | null;
 }
 export interface Dropoff {
   from: StepKey;
   to: StepKey;
   fromLabel: string;
   toLabel: string;
+  /** Visitors here leave out those who look automated; `allFrom` does not. */
   fromUsers: number;
+  allFrom: number;
   toUsers: number;
   rate: number;
   previousRate: number | null;
@@ -54,6 +70,8 @@ export interface Brief {
   name: string;
   status: "change" | "steady" | "small" | "nodata" | "unread";
   headline: string;
+  /** Engaged visits, and visitors who look automated. */
+  quality: string[];
   likely: string[];
   bots: boolean;
   change: {
@@ -71,6 +89,9 @@ export interface Brief {
     enoughHistory: boolean;
     enoughVisits: boolean;
     engagedRate: number | null;
+    engaged: { current: number; normal: number | null } | null;
+    /** Share of an unusual change made of visits that last next to no time. */
+    shortShare: number | null;
   };
   driver: {
     dimension: DimensionKey;
@@ -92,6 +113,8 @@ export interface Brief {
   };
   /** Breakdowns with more rows than could be read. Their evidence is empty. */
   tooMany: DimensionKey[];
+  /** Breakdowns Google withheld rows from. Rows missing here are unknown. */
+  heldBack: DimensionKey[];
 }
 export interface EstateBrief {
   headline: string;
