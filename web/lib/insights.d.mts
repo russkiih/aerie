@@ -1,0 +1,128 @@
+export const WEEK_DAYS: 7;
+export const BASE_WEEKS: 4;
+export const FUNNEL_DAYS: 28;
+export const MIN_VISITS: number;
+export const MIN_STEP: number;
+export const FUNNEL_EVENTS: Record<"signup" | "activation" | "paid", string[]>;
+
+export type DimensionKey = "source" | "page" | "country" | "device";
+export type StepKey = "visit" | "signup" | "activation" | "paid";
+
+export interface FunnelStep {
+  key: StepKey;
+  label: string;
+  /** People who did this in the last 28 days. null = not tracked. */
+  users: number | null;
+  previous: number | null;
+  event: string | null;
+  /** missing = no such event; unread = the answer was incomplete. */
+  from: "analytics" | "auth" | "missing" | "unread";
+}
+export interface SourceRow {
+  source: string;
+  visit: number;
+  signup: number | null;
+  activation: number | null;
+  paid: number | null;
+}
+export interface Funnel {
+  days: number;
+  steps: FunnelStep[];
+  sources: SourceRow[];
+  /** More sources than could be read, so `sources` is left empty. */
+  tooManySources: boolean;
+}
+export interface Dropoff {
+  from: StepKey;
+  to: StepKey;
+  fromLabel: string;
+  toLabel: string;
+  fromUsers: number;
+  toUsers: number;
+  rate: number;
+  previousRate: number | null;
+  worse: boolean;
+}
+export interface EvidenceRow {
+  label: string;
+  current: number;
+  /** Visits in a normal week; null when there is no history. */
+  normal: number | null;
+}
+export interface Brief {
+  id: string;
+  name: string;
+  status: "change" | "steady" | "small" | "nodata" | "unread";
+  headline: string;
+  likely: string[];
+  bots: boolean;
+  change: {
+    /** null when Google withheld the week; a minimum when status is unread. */
+    current: number | null;
+    /** normal, low and high are null before the first full earlier week. */
+    normal: number | null;
+    weeks: number;
+    low: number | null;
+    high: number | null;
+    late: boolean;
+    unusual: boolean;
+    pct: number | null;
+    direction: "up" | "down" | "flat";
+    enoughHistory: boolean;
+    enoughVisits: boolean;
+    engagedRate: number | null;
+  };
+  driver: {
+    dimension: DimensionKey;
+    label: string;
+    current: number;
+    normal: number;
+    share: number;
+  } | null;
+  funnel: Funnel;
+  dropoff: Dropoff | null;
+  action: {
+    priority: number;
+    text: string;
+    evidence: DimensionKey | "funnel" | "visits";
+  };
+  checks: string[];
+  evidence: Record<DimensionKey, EvidenceRow[]> & {
+    days: { date: string; visits: number | null }[];
+  };
+  /** Breakdowns with more rows than could be read. Their evidence is empty. */
+  tooMany: DimensionKey[];
+}
+export interface EstateBrief {
+  headline: string;
+  /** This week's visits across every project. */
+  total: number | null;
+  /** Projects whose visits Google partly withheld; the total is then a minimum. */
+  unread: number;
+  /** This week and a normal week, for the `compared` projects only. */
+  current: number;
+  normal: number;
+  compared: number;
+  projects: number;
+  moved: number;
+  top: { id: string; name: string; action: Brief["action"] } | null;
+  order: string[];
+}
+
+/** A project's own event name per funnel step; missing steps use the defaults. */
+export type EventMap = Partial<Record<"signup" | "activation" | "paid", string>>;
+export function funnelEvents(map?: EventMap): Record<"signup" | "activation" | "paid", string[]>;
+export function insightRequests(eventMap?: EventMap): { requests: object[] }[];
+export function cleanLabel(raw: unknown): string;
+export function buildBrief(input: {
+  id: string;
+  name: string;
+  reports: (any[] | undefined)[];
+  authSignups?: number | null;
+  authUnread?: boolean;
+  releases?: string[];
+  eventMap?: EventMap;
+  now?: number;
+}): Brief;
+export function buildEstateBrief(briefs: Brief[]): EstateBrief;
+export function buildPrompt(briefs: Brief[]): string;
