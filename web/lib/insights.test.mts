@@ -332,5 +332,42 @@ test("a label cannot close Aerie's quotes, and short secrets are masked", () => 
 
 test("a trial event mapped to paid is flagged", () => {
   const b = buildBrief({ id: "d", name: "D", now: NOW, eventMap: { paid: "trial_started" }, reports: [[daily(() => 20), {}, {}, {}, {}], [{}, {}, {}, {}, {}]] });
-  assert.match(b.checks.join(" "), /may also be sent for free trials/);
+  assert.match(b.checks.join(" "), /when nobody pays/);
+});
+
+const withheldDays = (f: (ago: number) => number) => {
+  const report = { ...daily(f), metadata: { timeZone: "UTC", subjectToThresholding: true } };
+  return buildBrief({ id: "d", name: "D", now: NOW, reports: [
+    [report, {}, {}, {}, {}],
+    [{ metadata: { subjectToThresholding: true }, rows: [row(["base"], [90])] }, {}, {}, {}, {}],
+  ] });
+};
+test("visits Google held back are unknown, never a quiet week or no visits", () => {
+  for (const f of [(a: number) => (a <= 7 ? 0 : 50), () => 0]) {
+    const b = withheldDays(f);
+    assert.equal(b.status, "unread");
+    assert.equal(b.change.current, null);
+    assert.equal(b.change.normal, null);
+    assert.equal(b.funnel.steps[0].users, null);
+    assert.doesNotMatch(b.headline + b.action.text, /0 visits|No visits|Nothing needs/);
+    const all = buildEstateBrief([b]);
+    assert.equal(all.total, null);
+    assert.doesNotMatch(all.headline, /Nothing unusual|No visits/);
+    assert.match(all.headline, /held back/);
+  }
+  assert.match(withheldDays((a) => (a === 2 ? 0 : 50)).headline, /At least 300 visits/);
+  assert.equal(withheldDays(() => 50).status, "steady");
+});
+
+test("hidden characters and IPv6 addresses do not survive in labels", () => {
+  assert.equal(cleanLabel("news" + String.fromCodePoint(0xe0069, 0xe0067) + "\u2060\ufeff\u00ad"), "news");
+  assert.equal(cleanLabel("2001:db8:85a3::8a2e:370:7334"), "[ip]");
+  assert.equal(cleanLabel("/ip/[2001:db8::1]"), "/ip/[[ip]]");
+  assert.equal(cleanLabel("localhost:3000"), "localhost:3000");
+});
+
+test("a checkout event mapped to paid is flagged, a payment is not", () => {
+  const warn = (paid: string) => /nobody pays/.test(buildBrief({ id: "d", name: "D", now: NOW, eventMap: { paid }, reports: [[daily(() => 20), {}, {}, {}, {}], [{}, {}, {}, {}, {}]] }).checks.join(" "));
+  assert.ok(warn("checkout_completed") && warn("begin_checkout"));
+  assert.ok(!warn("invoice_paid") && !warn("order_completed"));
 });

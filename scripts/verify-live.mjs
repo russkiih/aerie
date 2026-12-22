@@ -95,6 +95,7 @@ d.brief = {
 let PROJECTS = [d];
 // Properties whose funnel batch answers 500, and ones whose breakdowns do.
 const failBriefs = new Set();
+const failAuth = new Set();
 const failBreakdowns = new Set();
 let hostingReleases = [];
 
@@ -182,6 +183,7 @@ await ctx.route(/googleapis\.com/, async (route) => {
 
   if (url.includes("identitytoolkit")) {
     const body = JSON.parse(req.postData() || "{}");
+    if ([...failAuth].some((id) => url.includes(id))) return fail(route, 500, "mock outage");
     if (!body.returnUserInfo) return j(route, { recordsCount: String(d.users) });
     const users = Array.from({ length: 120 }, (_, i) => ({
       localId: `u${i}`,
@@ -845,6 +847,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
   ];
   failBriefs.add("300007");
   failBreakdowns.add("300007");
+  failAuth.add("north-ledger-demo");
   const bp = await ctx.newPage();
   bp.on("pageerror", (e) => console.log("MISSING no page crash:", e.message));
   const shot = async (name) => {
@@ -909,6 +912,20 @@ await section.screenshot({ path: "live-sources-panels.png" });
   await estate.getByRole("button", { name: "Try again" }).click();
   await estate.getByRole("button", { name: /^Show (all 7|fewer)/ }).waitFor({ timeout: 15000 });
   check((await estate.getByText(/Couldn.t read/).count()) === 0, "retry recovers the failed project");
+
+  // A failed account count is unknown, and the card's retry corrects the brief.
+  const signups = dialog.getByRole("region", { name: "From visit to paid" }).locator("li").filter({ hasText: "Signed up" });
+  await projectCard(bp, "North Ledger").click();
+  await signups.getByText("unknown").waitFor({ timeout: 15000 });
+  check((await dialog.getByText(/“sign_up” when/).count()) === 0, "failed account count is unknown, not untracked");
+  await closeDialog();
+  failAuth.clear();
+  await projectCard(bp, "North Ledger").getByText(/failed . retry/).click();
+  await projectCard(bp, "North Ledger").getByText(/failed . retry/).waitFor({ state: "detached", timeout: 15000 });
+  await projectCard(bp, "North Ledger").click();
+  await signups.getByText("from Firebase Auth").waitFor({ timeout: 15000 });
+  check(true, "retry corrects the signup number in the brief");
+  await closeDialog();
 
   // Project window: brief, evidence, funnel.
   await estate.locator("li").filter({ hasText: "Paper Kites" }).getByRole("button").click();

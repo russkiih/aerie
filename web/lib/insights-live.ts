@@ -24,13 +24,15 @@ export interface BriefProject {
   timeZone?: string;
   userCount: number | null;
   /** Which totals failed to load, so unknown never reads as none. */
-  unread?: { users: boolean };
+  unread: { users: boolean };
 }
 
 const TTL_MS = 30 * 60_000;
+// A brief with a part that could not be read is worth trying again soon.
+const PARTLY_UNREAD_TTL_MS = 60_000;
 const MAX_IN_FLIGHT = 3;
 
-const cache = new Map<string, { at: number; brief: Brief }>();
+const cache = new Map<string, { until: number; brief: Brief }>();
 const inFlight = new Map<string, Promise<Brief>>();
 const waiting: (() => void)[] = [];
 let running = 0;
@@ -69,11 +71,12 @@ export function fetchBrief(
   project: BriefProject,
   eventMap: EventMap = {}
 ): Promise<Brief> {
-  // The project id is part of the key because two projects can share one
-  // Analytics property but have different names and accounts.
-  const key = JSON.stringify([token, project.propertyId, project.id, eventMap]);
+  // The whole project is the key: two projects can share one Analytics
+  // property, and a retry that loads the account total must not get the brief
+  // made without it.
+  const key = JSON.stringify([token, project, eventMap]);
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return Promise.resolve(hit.brief);
+  if (hit && Date.now() < hit.until) return Promise.resolve(hit.brief);
   const pending = inFlight.get(key);
   if (pending) return pending;
 
@@ -81,7 +84,9 @@ export function fetchBrief(
   const job: Promise<Brief> = withSlot(async () => {
     if (started !== generation) throw new Error("Disconnected");
     const brief = await readBrief(token, project, eventMap);
-    if (started === generation) cache.set(key, { at: Date.now(), brief });
+    const partly = brief.funnel.steps.some((s) => s.from === "unread");
+    if (started === generation)
+      cache.set(key, { until: Date.now() + (partly ? PARTLY_UNREAD_TTL_MS : TTL_MS), brief });
     return brief;
   }).finally(() => {
     if (inFlight.get(key) === job) inFlight.delete(key);
@@ -96,7 +101,7 @@ async function readBrief(token: string, p: BriefProject, eventMap: EventMap): Pr
     (p.userCount || 0) > 0 ? newAccounts(token, p) : null,
     releaseTimes(token, p.id),
   ]);
-  const authUnread = !!p.unread?.users || ((p.userCount || 0) > 0 && authSignups === null);
+  const authUnread = !!p.unread.users || ((p.userCount || 0) > 0 && authSignups === null);
   return buildBrief({ id: p.id, name: p.name, reports, authSignups, authUnread, releases, eventMap });
 }
 

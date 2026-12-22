@@ -52,12 +52,13 @@ export interface EvidenceRow {
 export interface Brief {
   id: string;
   name: string;
-  status: "change" | "steady" | "small" | "nodata";
+  status: "change" | "steady" | "small" | "nodata" | "unread";
   headline: string;
   likely: string[];
   bots: boolean;
   change: {
-    current: number;
+    /** null when Google withheld the week; a minimum when status is unread. */
+    current: number | null;
     /** normal, low and high are null before the first full earlier week. */
     normal: number | null;
     weeks: number;
@@ -87,7 +88,7 @@ export interface Brief {
   };
   checks: string[];
   evidence: Record<DimensionKey, EvidenceRow[]> & {
-    days: { date: string; visits: number }[];
+    days: { date: string; visits: number | null }[];
   };
   /** Breakdowns with more rows than could be read. Their evidence is empty. */
   tooMany: DimensionKey[];
@@ -95,7 +96,9 @@ export interface Brief {
 export interface EstateBrief {
   headline: string;
   /** This week's visits across every project. */
-  total: number;
+  total: number | null;
+  /** Projects whose visits Google partly withheld; the total is then a minimum. */
+  unread: number;
   /** This week and a normal week, for the `compared` projects only. */
   current: number;
   normal: number;

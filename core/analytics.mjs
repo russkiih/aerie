@@ -345,7 +345,7 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
       doFirst: estate.top,
       projects: estate.order.map((id, i) => {
         const b = byId.get(id);
-        const short = { id: b.id, name: b.name, status: b.status, headline: b.headline, ...(b.notes.length && { notes: b.notes }) };
+        const short = { id: b.id, name: b.name, status: b.status, headline: b.headline, ...(b.notes.length && (i < DETAILED_BRIEFS ? { notes: b.notes } : { hasNotes: true })) };
         return i < DETAILED_BRIEFS ? { ...short, likely: b.likely, action: b.action.text, checks: b.checks } : short;
       }),
       notLinked,
@@ -369,7 +369,13 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
     const [cur, prev] = [row("current"), row("previous")];
     const out = {};
     Object.keys(metrics).forEach((key, i) => {
-      const [current, previous] = [num(cur, i), num(prev, i)];
+      // A row Google withheld is unknown, not 0.
+      const read = (x) => (x || !notes(r).length ? num(x, i) : null);
+      const [current, previous] = [read(cur), read(prev)];
+      if (current === null || previous === null) {
+        out[key] = { current, previous, change: null, changePercent: null };
+        return;
+      }
       out[key] = {
         current,
         previous,
@@ -385,7 +391,7 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
       metrics: out,
       notes: [
         "Users are unique people in each period, not a sum of days.",
-        "changePercent is null when the earlier period had none. Percentages of small counts mean little.",
+        "null means Google did not give that number. changePercent is also null when the earlier period had none. Percentages of small counts mean little.",
         "Google Analytics can take up to two days to finish counting yesterday.",
         ...notes(r),
       ],

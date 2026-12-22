@@ -60,6 +60,7 @@ function useBriefs(token: string | null, projects: LiveProject[], email: string 
             propertyId: p.traffic.propertyId,
             timeZone: p.traffic.timeZone,
             userCount: p.userCount,
+            unread: { users: !!p.unread?.users },
           },
           names: readEventNames(email, p.id),
         }]
@@ -67,7 +68,7 @@ function useBriefs(token: string | null, projects: LiveProject[], email: string 
   );
   const latest = useRef(jobs);
   latest.current = jobs;
-  const key = JSON.stringify(jobs.map((j) => [j.project.id, j.project.propertyId, j.names]));
+  const key = JSON.stringify(jobs.map((j) => [j.project, j.names]));
 
   const load = useCallback(
     (ids?: string[]) => {
@@ -127,7 +128,7 @@ function Mark({ brief }: { brief: Brief }) {
         ? ["Up", "bg-ok/15 text-ok"]
         : ["Down", "bg-[#e5534b]/15 text-[#f0716a]"]
       : [
-          { steady: "Steady", small: "Too few", nodata: "No visits" }[brief.status],
+          { steady: "Steady", small: "Too few", nodata: "No visits", unread: "Incomplete" }[brief.status],
           "bg-panel2 text-muted",
         ];
   return (
@@ -450,8 +451,10 @@ export function ProjectBrief({
             {dropoff ? (
               <>
                 {dropoff.fromLabel} to {dropoff.toLabel.toLowerCase()},{" "}
-                {count(dropoff.toUsers)} of {count(dropoff.fromUsers)} people (
-                {rate(dropoff.rate)}) in 28 days.
+                {brief.funnel.steps.some((s) => s.key === dropoff.to && s.from === "auth")
+                  ? `${count(dropoff.toUsers)} new accounts against ${count(dropoff.fromUsers)} visitors`
+                  : `${count(dropoff.toUsers)} of ${count(dropoff.fromUsers)} people`}{" "}
+                ({rate(dropoff.rate)}) in 28 days.
                 {dropoff.previousRate != null &&
                   ` It was ${rate(dropoff.previousRate)} in the 28 days before.`}
               </>
@@ -541,7 +544,7 @@ function EvidenceTable({
 }: {
   id: string;
   title: string;
-  rows: EvidenceRow[];
+  rows: (Omit<EvidenceRow, "current"> & { current: number | null })[];
   /** This is the table the advice is based on. */
   used: boolean;
   tooMany?: boolean;
@@ -580,7 +583,9 @@ function EvidenceTable({
                 >
                   {r.label}
                 </th>
-                <td className="py-1.5 text-right tabular-nums text-ink">{count(r.current)}</td>
+                <td className="py-1.5 text-right tabular-nums text-ink">
+                  {r.current == null ? "unknown" : count(r.current)}
+                </td>
                 <td className="py-1.5 text-right tabular-nums text-muted">
                   {r.normal == null ? "unknown" : count(r.normal)}
                 </td>

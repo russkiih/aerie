@@ -278,3 +278,9 @@ test("when every project fails, the error still names the projects", async () =>
   const e = await failure(setup({ projects: ["demo-one"], details: () => reply({}, 500) }).analytics.estateBrief());
   assert.match(e.message, /demo-one/);
 });
+
+test("compare never turns a withheld period into 0 or -100%", async () => {
+  const { analytics } = setup({ ga: () => reply({ kind, metadata: { subjectToThresholding: true }, rows: [row(["previous"], [100, 1, 2, 3, 4])] }) });
+  const { metrics } = await analytics.compare("demo-one", 7);
+  assert.deepEqual(metrics.users, { current: null, previous: 100, change: null, changePercent: null });
+});

@@ -542,6 +542,7 @@ async function mapPool<T>(
 export async function fetchFirestore(token: string, projectId: string) {
   const base = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
   let collectionIds: string[] = [];
+  let listed = false; // every collection seen, not just the first pages
   try {
     // Follow nextPageToken (capped) — more than 100 top-level collections
     // would otherwise silently drop out of the document total.
@@ -560,7 +561,10 @@ export async function fetchFirestore(token: string, projectId: string) {
       );
       collectionIds.push(...(data.collectionIds || []));
       pageToken = data.nextPageToken || "";
-      if (!pageToken) break;
+      if (!pageToken) {
+        listed = true;
+        break;
+      }
     }
   } catch (e) {
     record("firestore", projectId, e);
@@ -594,7 +598,7 @@ export async function fetchFirestore(token: string, projectId: string) {
     }
   });
   collections.sort((a, b) => (b.count || 0) - (a.count || 0));
-  const complete = collections.every((c) => c.count !== null);
+  const complete = listed && collections.every((c) => c.count !== null);
   return { configured: true, totalDocuments: complete ? total : null, collections };
 }
 

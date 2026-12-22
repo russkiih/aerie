@@ -60,6 +60,8 @@ try {
       console.log(`  ${bold(pad(a.firestoreEnabled, 4))} with Firestore`);
       console.log(`  ${bold(pad(a.analyticsWired, 4))} with GA4 analytics`);
       console.log(`  ${bold(pad(a.liveSites, 4))} live hosting sites`);
+      if (a.partlyUnread)
+        console.log(`\n  ${a.partlyUnread} project(s) could not be read in full, so these totals are minimums.`);
       console.log("");
       break;
     }
@@ -78,6 +80,7 @@ try {
         const sig = [
           p.firestore.configured ? ok("firestore") : dim("firestore"),
           p.analytics.wired ? ok("ga4") : dim("ga4"),
+          p.unread ? `could not read: ${p.unread.join(", ")}` : "",
         ].join(" ");
         console.log(
           "  " +
@@ -97,7 +100,7 @@ try {
         fail("usage: aerie apps <projectId>");
         break;
       }
-      const apps = listApps(id);
+      const apps = listApps(id, { strict: true });
       if (json) {
         out(apps);
         break;
@@ -137,6 +140,7 @@ try {
         console.log(`  Hosting`);
         for (const s of p.hostingSites) console.log(`    ${dim("·")} ${s.url}`);
       }
+      if (p.unread) console.log(`  Could not read: ${p.unread.join(", ")} (unknown, not none)`);
       console.log("");
       break;
     }

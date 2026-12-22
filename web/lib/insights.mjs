@@ -125,7 +125,7 @@ export function insightRequests(eventMap) {
           dimensions: dims("hostName"),
           metrics: mets("sessions"),
           orderBys: bySessions,
-          limit: 50,
+          limit: 10000,
         },
       ],
     },
@@ -152,14 +152,18 @@ function looksLikeId(t) {
  */
 export function cleanLabel(raw) {
   const s = String(raw ?? "")
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, " ")
+    .slice(0, 400)
     .normalize("NFKC")
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
+    // Invisible characters could hide text from the person reading.
+    .replace(/[\p{Cf}\p{DI}]/gu, "")
     .replace(/%(?:25)+/g, "%")
     .split(/[?#]|%3f|%23/i)[0]
     // Aerie quotes labels inside its own sentences, so a label may not close
     // the quote and carry on as if it were Aerie speaking.
     .replace(/["\u201c-\u201f\u00ab\u00bb]/g, "'")
     .replace(/\b(token|key|code|secret|auth|sig|signature|session|password)=[^/&\s]+/gi, "$1=[id]")
+    .replace(/(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])/gi, "[ip]")
     .replace(/(?<![\d.])(?!127\.|0\.0\.0\.0)\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/g, "[ip]")
     .replace(/[^\s/@]+(?:@|%40)[^\s/]+/gi, "[email]")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "[id]")
@@ -353,12 +357,14 @@ function pickEvents(rows, eventMap) {
 function readFunnel(reports, authSignups, authUnread, eventMap) {
   const [totals, events, bySource, bySourceEvent] = reports;
   const t = splitRows(totals)[0] || { cur: 0, base: 0 };
+  // A total Google withheld is unknown, not 0.
+  const total = (n) => (withheld(totals) && !n ? null : n);
   const rows = splitRows(events, String);
   const { picked, comparable } = pickEvents(rows, eventMap);
   const gaps = cutOff(events) || withheld(events);
   const steps = STEP_KEYS.map((key) => {
     if (key === "visit")
-      return { key, label: STEP_LABELS[key], users: t.cur, previous: t.base, event: null, from: "analytics" };
+      return { key, label: STEP_LABELS[key], users: total(t.cur), previous: total(t.base), event: null, from: total(t.cur) == null ? "unread" : "analytics" };
     const r = rows.find((x) => x.label === picked[key]);
     // An event with nobody earlier was most likely not sent yet, so the
     // earlier number is unknown rather than 0.
@@ -456,9 +462,13 @@ export function buildBrief(input) {
     throw new Error("Google Analytics did not return every report, so no brief can be written.");
   const days = dailySeries(a?.[0], now);
   const change = readChange(days);
-  // Days Google withheld would look like a drop.
+  // An empty day in a report Google withheld rows from may not be empty. Then
+  // no week can be compared, and this week's count is only a minimum.
+  const started = days.findIndex((d) => d.visits > 0);
   const daysWithheld = withheld(a[0]);
-  if (daysWithheld && change.direction === "down" && days.slice(-WEEK_DAYS).some((d) => !d.visits)) change.unusual = false;
+  const unread = daysWithheld && days.slice(Math.max(0, started)).some((d) => !d.visits);
+  if (unread)
+    Object.assign(change, { current: change.current || null, weeks: 0, enoughHistory: false, unusual: false, late: false, pct: null });
   // Only the weeks `change` calls normal, so every table adds up to its total.
   const past = PAST.slice(0, Math.max(0, change.weeks - 1)).map((r) => r.name);
   const rowsBy = {};
@@ -511,21 +521,25 @@ export function buildBrief(input) {
   for (const s of funnel.steps)
     if (s.event && s.users > 0 && s.previous == null)
       checks.push(`“${s.event}” has no comparable earlier number. If you started sending it recently, its count covers only part of the 28 days.`);
-  if (/trial|subscri|in_app_purchase/i.test(eventMap?.paid || ""))
-    checks.push(`“${eventMap.paid}” may also be sent for free trials, so “Paid” may include people who have not paid.`);
+  // Only a name that plainly says money arrived goes without a warning.
+  const paidName = eventMap?.paid || "";
+  if (paidName && (/trial|subscri|in_app|checkout|start|begin|fail|refund|cancel/i.test(paidName) || !/purchas|paid|payment|charge|order/i.test(paidName)))
+    checks.push(`“${paidName}” may also be sent when nobody pays (a free trial, or a checkout that was only started), so “Paid” may be too high.`);
   const missing = funnel.steps.filter((s) => s.from === "missing" || s.from === "auth");
   if (missing.length)
     checks.push(`Not tracked yet: ${missing.map((s) => `${s.label.toLowerCase()} (send “${funnelEvents(eventMap)[s.key][0]}”, or tell Aerie which event you use)`).join(", ")}.`);
 
   const anyVisits = days.some((d) => d.visits > 0);
-  const status = !anyVisits ? "nodata"
+  const status = unread ? "unread" : !anyVisits ? "nodata"
     : change.unusual ? "change"
     : !change.enoughHistory || !change.enoughVisits ? "small"
     : "steady";
 
   // What happened.
   let headline;
-  if (status === "nodata") headline = "No visits recorded in the last five weeks.";
+  if (status === "unread")
+    headline = `${change.current ? `At least ${n0(change.current)} visits this week.` : "This week's visits are unknown."} Google Analytics held back some days, so this week cannot be compared with a normal one.`;
+  else if (status === "nodata") headline = "No visits recorded in the last five weeks.";
   else if (!change.enoughHistory) headline = `${n0(change.current)} visits this week. There is not enough history yet to say what is normal.`;
   else if (status === "small") headline = `${n0(change.current)} visits this week, against ${n0(change.normal)} in a normal week. Too few to read a trend.`;
   else if (silent) headline = `Visits stopped: 0 this week, against ${n0(change.normal)} in a normal week.`;
@@ -588,7 +602,8 @@ export function buildBrief(input) {
     act(45, `Send the event “${wanted.activation[0]}” the first time someone gets real value, so you can see who stalls after signup.`, "funnel");
   const best = bestSource(funnel);
   if (best) act(42, `Put more effort into “${best.source}”: ${p0(best.rate)} of its visitors sign up, against ${p0(best.rest)} from everywhere else.`, "funnel");
-  if (dropoff) act(35, `Work on “${dropoff.fromLabel}” to “${dropoff.toLabel}”: in 28 days ${n0(dropoff.fromUsers)} people did the first and ${n0(dropoff.toUsers)} did the second.`, "funnel");
+  if (dropoff) act(35, `Work on “${dropoff.fromLabel}” to “${dropoff.toLabel}”: in 28 days ${n0(dropoff.fromUsers)} people did the first ${target.from === "auth" ? `and there were ${n0(dropoff.toUsers)} new accounts` : `and ${n0(dropoff.toUsers)} did the second`}.`, "funnel");
+  if (status === "unread") act(12, "Do not act on this week's visits: Google Analytics held some of them back. Look at the funnel and the sources instead.", "funnel");
   if (status === "steady") act(12, "Nothing needs fixing here this week.", "visits");
   act(10, "Bring in more visitors first. There are too few to learn from changes on the site.", "source");
 
@@ -610,7 +625,7 @@ export function buildBrief(input) {
     change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null },
     driver: driver && { dimension: driver.dimension, label: driver.label, current: driver.current, normal: driver.normal, share: driver.share },
     funnel, dropoff, action, checks,
-    evidence: { days: days.map(({ date, visits }) => ({ date, visits })), ...evidence },
+    evidence: { days: days.map(({ date, visits }) => ({ date, visits: unread && !visits ? null : visits })), ...evidence },
     tooMany,
   };
 }
@@ -636,27 +651,33 @@ function bestSource(funnel) {
 export function buildEstateBrief(briefs) {
   const seen = briefs.filter((b) => b.status !== "nodata");
   const ranked = [...briefs].sort(
-    (a, b) => b.action.priority - a.action.priority || b.change.current - a.change.current
+    (a, b) => b.action.priority - a.action.priority || (b.change.current || 0) - (a.change.current || 0)
   );
   const moved = briefs.filter((b) => b.status === "change");
   const comparable = seen.filter((b) => b.change.enoughHistory);
   const current = sum(comparable, (b) => b.change.current);
   const normal = sum(comparable, (b) => b.change.normal);
   const plural = (n) => `${n} project${n === 1 ? "" : "s"}`;
+  const unread = briefs.filter((b) => b.status === "unread").length;
+  const readable = seen.length - unread;
   let headline;
   if (!seen.length) headline = "No visits recorded on any project in the last five weeks.";
-  else if (!moved.length) headline = `Nothing unusual this week across ${plural(seen.length)}.`;
+  else if (!readable) headline = "This week cannot be compared with a normal one.";
+  else if (!moved.length) headline = `Nothing unusual this week across ${plural(readable)}.`;
   else {
     const up = moved.filter((b) => b.change.direction === "up").map((b) => b.name);
     const down = moved.filter((b) => b.change.direction === "down").map((b) => b.name);
     headline = [down.length && `${down.join(", ")} ${down.length > 1 ? "are" : "is"} down`, up.length && `${up.join(", ")} ${up.length > 1 ? "are" : "is"} up`]
       .filter(Boolean).join("; ") + " against a normal week.";
   }
+  if (unread) headline += ` Google Analytics held back visit numbers for ${plural(unread)}, so the totals are minimums.`;
   const top = ranked[0] || null;
   return {
     headline,
     // Every project's visits this week.
-    total: sum(seen, (b) => b.change.current),
+    // null when Google withheld all of them; a minimum when `unread` > 0.
+    total: seen.length && seen.every((b) => b.change.current == null) ? null : sum(seen, (b) => b.change.current || 0),
+    unread,
     // Like for like: only projects old enough to have a normal week.
     current, normal, compared: comparable.length,
     projects: seen.length, moved: moved.length,
