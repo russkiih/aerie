@@ -766,6 +766,10 @@ test("two months are only compared when automated visits are left out of both", 
   // Last month the same machines stayed just too long to look automated.
   assert.equal(brief(56, [60, 9 * 3200, 80]).dropoff?.worse, false);
   assert.equal(brief(56, [60, 9 * 3200, 80]).dropoff?.previousRate, null);
+  // The same, and signup really broke: said in counts, as the rates do not compare.
+  const both = brief(56, [60, 9 * 3200, 240]);
+  assert.equal(both.dropoff?.worse, true);
+  assert.equal(both.action.text, "Go through “Visited” to “Signed up” yourself today: 80 people did the second in 28 days, against 240 in the 28 before.");
   // Measured throughout, and signup really broke.
   assert.equal(brief(56, [60, 3200, 200]).dropoff?.worse, true);
   assert.equal(brief(56, [60, 3200, 200]).dropoff?.previousRate, 0.125);

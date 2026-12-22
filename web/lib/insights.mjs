@@ -694,8 +694,9 @@ function readDropoff(funnel) {
     // When that moves the comparison itself, the earlier rate would mislead.
     const change = comparable && b.previous > 0 && b.users > 0 && now > 0 && before > 0
       ? (rate / (b.previous / a.previous)) / ((b.users / now) / (b.previous / before)) : 1;
-    const previousRate = comparable && change < 1.5 && change > 1 / 1.5 ? b.previous / a.previous : null;
-    const worse = previousRate != null && fell(a.users, a.previous) && fell(now, before);
+    const alike = change < 1.5 && change > 1 / 1.5;
+    const previousRate = comparable && alike ? b.previous / a.previous : null;
+    const worse = comparable && (!alike || fell(a.users, a.previous)) && fell(now, before);
     pairs.push({ from: a.key, to: b.key, fromLabel: a.label, toLabel: b.label, fromUsers: a.users, allFrom: funnel.steps.find((x) => x.key === a.key).users, toUsers: b.users, rate, previousRate, worse });
   }
   if (!pairs.length) return null;
@@ -921,7 +922,7 @@ export function buildBrief(input) {
     (dropoff.toUsers === 0 || (dropoff.to === "signup" && authSignups != null && authSignups >= 10 && target.users < authSignups * 0.7)))
     act(80, `Check that the site still sends “${target.event}”: ${n0(target.previous)} people did it in the 28 days before, ${n0(target.users)} now. If it does, go through that step yourself.`, "funnel");
   if (broke)
-    act(80, `Go through “${dropoff.fromLabel}” to “${dropoff.toLabel}” yourself today: it fell from ${p0(dropoff.previousRate)} to ${p0(dropoff.rate)}.`, "funnel");
+    act(80, `Go through “${dropoff.fromLabel}” to “${dropoff.toLabel}” yourself today: ${dropoff.previousRate == null ? `${n0(dropoff.toUsers)} people did the second in 28 days, against ${n0(target.previous)} in the 28 before` : `it fell from ${p0(dropoff.previousRate)} to ${p0(dropoff.rate)}`}.`, "funnel");
   if (change.unusual && change.direction === "up")
     act(65, driver && driver.dimension === "source" && driver.label !== "(direct)" ? `Check in the funnel below whether visitors from “${driver.label}” sign up. If they do, do more of what brought them.`
       : driver?.dimension === "page" ? `Add a clear signup step to “${driver.label}” while people are landing there.`
