@@ -24,6 +24,7 @@ import fs from "node:fs";
 
 function findChrome() {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  if (fs.existsSync("/opt/pw-browsers/chromium")) return "/opt/pw-browsers/chromium";
   const root = path.join(os.homedir(), "AppData", "Local", "ms-playwright");
   try {
     for (const dir of fs.readdirSync(root).sort().reverse()) {
@@ -321,6 +322,11 @@ await ctx.route(/https:\/\/generativelanguage\.googleapis\.com\/.*/, async (rout
   });
 });
 
+// Stub the hand-off page so the suite never needs to reach Stripe itself.
+await ctx.route(/https:\/\/checkout\.stripe\.com\/.*/, (route) =>
+  route.fulfill({ status: 200, contentType: "text/html", body: "<title>mock checkout</title>" })
+);
+
 // Billing backend (Cloud Functions). Entitlement is server-side now, so the
 // suite drives it here rather than by clicking a free unlock that no longer
 // exists: flip MOCK_TIER and reload to move between Free and Pro.
@@ -463,7 +469,7 @@ console.log("OK  locked sort opens upgrade modal");
 await page.locator("div.overlay-in").click({ position: { x: 5, y: 5 } });
 await page.waitForSelector("div.overlay-in", { state: "detached", timeout: 10000 });
 
-await page.getByText("90d", { exact: true }).first().click();
+await page.getByRole("button", { name: /^90d/ }).first().click();
 await page.waitForSelector("text=Cloud Pro", { timeout: 10000 });
 console.log("OK  locked range opens upgrade modal");
 

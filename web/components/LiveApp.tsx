@@ -2919,7 +2919,8 @@ function Landing({
               between. Your Google access token never leaves it for our
               servers. One exception for your numbers: when you press “Analyze
               this project” with the included AI analyst, that project&apos;s
-              summary passes through our server to the AI and is not stored.
+              summary passes through our server to Google&apos;s Gemini AI.
+              We do not store it.
             </li>
             <li>
               <span className="font-semibold text-ink">
@@ -3043,7 +3044,7 @@ function Landing({
             },
             {
               q: "What do you store?",
-              a: "Your email address, your subscription status and how many AI analyses you used this month. Nothing else. Your browser reads your project data straight from Google. Only when you run the included AI analyst does that project's summary pass through our server to the AI, and we do not store it.",
+              a: "Your email address, your subscription status and how many AI analyses you used this month. Nothing else. Your browser reads your project data straight from Google. Only when you run the included AI analyst does that project's summary pass through our server to Google's Gemini AI. We do not store it.",
             },
             {
               q: "Why $9 when I could self-host for free?",
