@@ -126,7 +126,9 @@ the "Ask Claude" copy button in Aerie.
 | `aerie_overview`, `aerie_list_projects`, `aerie_get_project`, `aerie_list_apps` | Project setup: apps, hosting, Firestore (these four need the Firebase CLI) |
 
 Every tool takes a Firebase project id, and only projects your own Google
-identity can see. Emails and long ids in page paths are masked. Tests: `cd mcp &&
+identity can see. Emails, phone numbers and ids in page paths are masked on a
+best-effort basis; that is not a guarantee, so keep personal data out of your
+URLs. Tests: `cd mcp &&
 npm install && npm test`.
 
 ## Architecture

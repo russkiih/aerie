@@ -9,7 +9,9 @@ your computer. On a phone, use the **Ask Claude** copy button in Aerie and paste
 into Claude.
 
 **Where your data goes:** from Google to your computer, then into your Claude
-chat. Aerie's servers see neither your Google sign-in nor your numbers.
+chat. Aerie's servers see neither your Google sign-in nor your numbers. Emails,
+phone numbers and ids in page paths are masked on a best-effort basis. That is not
+a guarantee, so keep personal data out of your URLs.
 
 You need [Git](https://git-scm.com/downloads), [Node.js](https://nodejs.org) 18 or
 newer, and the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install)
@@ -53,7 +55,7 @@ Put the path to the downloaded file in this command. Use the Google account that
 can see your Firebase projects and their Analytics.
 
 ```bash
-gcloud auth application-default login --client-id-file=YOUR_CLIENT_FILE.json --scopes=https://www.googleapis.com/auth/analytics.readonly,https://www.googleapis.com/auth/cloud-platform
+gcloud auth application-default login --client-id-file=YOUR_CLIENT_FILE.json --scopes="https://www.googleapis.com/auth/analytics.readonly,https://www.googleapis.com/auth/cloud-platform"
 ```
 
 Google may warn that the app is not verified. It is the client you just made, so
@@ -64,6 +66,8 @@ Good to know:
 - `gcloud` insists on the broad `cloud-platform` permission. Aerie's analytics
   tools only read, but the sign-in saved on your computer could do more. For a
   strictly read-only sign-in, use a service account (below).
+- To switch account, run the command again. Claude uses the new one from the next
+  question; no restart is needed.
 - This replaces any earlier `gcloud auth application-default` sign-in.
 - While your Google app is in **Testing**, the sign-in expires after 7 days. Run
   the command again, or publish the app under **Audience** to avoid it.
@@ -73,6 +77,9 @@ Good to know:
 1. Create a service account and a JSON key in the Google Cloud console, with the
    two APIs from step 2 turned on in its project.
 2. Give it the **Firebase Viewer** role on each Firebase project it should see.
+   That role can read much more than analytics, including Firestore data and the
+   list of users, so treat the key like a password. Aerie asks Google only for
+   read-only Analytics and Firebase access.
 3. In Google Analytics, add its email as a **Viewer** of each property (Admin >
    Property access management).
 4. Use the key's path as `GOOGLE_APPLICATION_CREDENTIALS` in step 4. Keep the key

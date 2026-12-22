@@ -3,7 +3,10 @@
 // GOOGLE_APPLICATION_CREDENTIALS). Read-only — never mutates the account.
 
 import { execFileSync } from "node:child_process";
+import { SafeError } from "./errors.mjs";
 
+// The CLI's own error text can hold the account's email, so it is neither passed
+// on nor printed (stderr is captured, not inherited).
 function fb(args) {
   let out;
   try {
@@ -11,15 +14,20 @@ function fb(args) {
       encoding: "utf8",
       maxBuffer: 32 * 1024 * 1024,
       env: process.env,
+      stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (e) {
-    if (e.code === "ENOENT")
-      throw new Error("This needs the Firebase CLI. Install it with `npm install -g firebase-tools`, then run `firebase login`.");
-    throw e;
+    throw new SafeError(
+      e.code === "ENOENT"
+        ? "This needs the Firebase CLI. Install it with `npm install -g firebase-tools`, then run `firebase login`."
+        : "The Firebase CLI could not read this. Run `firebase projects:list` in a terminal to see why; you may need `firebase login --reauth`."
+    );
   }
-  const start = out.indexOf("{");
-  if (start === -1) throw new Error("no JSON in firebase output");
-  return JSON.parse(out.slice(start));
+  try {
+    return JSON.parse(out.slice(out.indexOf("{")));
+  } catch {
+    throw new SafeError("The Firebase CLI gave an answer Aerie could not read. Update it with `npm install -g firebase-tools`.");
+  }
 }
 
 const platformOf = (p) =>
@@ -34,7 +42,8 @@ export function listProjects({ includeSelf = false } = {}) {
   );
 }
 
-export function listApps(projectId) {
+// `strict` reports a failed read instead of answering "no apps".
+export function listApps(projectId, { strict = false } = {}) {
   try {
     const res = fb(["apps:list", "--project", projectId]);
     return (Array.isArray(res.result) ? res.result : []).map((a) => ({
@@ -44,7 +53,8 @@ export function listApps(projectId) {
       namespace: a.namespace || null,
       state: a.state || "ACTIVE",
     }));
-  } catch {
+  } catch (e) {
+    if (strict) throw e;
     return [];
   }
 }
