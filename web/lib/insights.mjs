@@ -23,9 +23,9 @@ export const MIN_STEP = 30;
 export const FUNNEL_EVENTS = {
   signup: ["sign_up", "signup", "sign_up_completed", "signup_completed", "user_signup", "account_created"],
   activation: ["activate", "activated", "activation", "first_value", "onboarding_complete"],
-  // Real payments only. Names like "subscribe" or "checkout_completed" are left
-  // out on purpose: they also fire for free trials.
-  paid: ["purchase", "in_app_purchase", "payment_succeeded"],
+  // Real payments only. Names like "subscribe", "checkout_completed" and
+  // "in_app_purchase" are left out on purpose: they can also fire for free trials.
+  paid: ["purchase", "payment_succeeded"],
 };
 const EVENT_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 
@@ -48,7 +48,13 @@ const STEP_KEYS = ["visit", "signup", "activation", "paid"];
 // ── requests ────────────────────────────────────────────────────────────────
 
 const CUR = { name: "cur", startDate: "7daysAgo", endDate: "yesterday" };
-const BASE = { name: "base", startDate: "35daysAgo", endDate: "8daysAgo" };
+// The weeks before, split so a project's launch week can be left out of its
+// normal. GA4 allows four ranges per report; two weeks is the least we compare.
+const PAST = [
+  { name: "weeks12", startDate: "21daysAgo", endDate: "8daysAgo" },
+  { name: "week3", startDate: "28daysAgo", endDate: "22daysAgo" },
+  { name: "week4", startDate: "35daysAgo", endDate: "29daysAgo" },
+];
 const FCUR = { name: "cur", startDate: "28daysAgo", endDate: "yesterday" };
 const FPREV = { name: "base", startDate: "56daysAgo", endDate: "29daysAgo" };
 
@@ -66,11 +72,13 @@ export function insightRequests(eventMap) {
     },
   };
   const split = (name) => ({
-    dateRanges: [CUR, BASE],
+    dateRanges: [CUR, ...PAST],
     dimensions: dims(name),
     metrics: mets("sessions", "engagedSessions"),
     orderBys: bySessions,
-    limit: 250,
+    // Each range is its own row, so a low limit would drop one side of a
+    // comparison and make a steady page look new or gone.
+    limit: 10000,
   });
   return [
     {
@@ -102,7 +110,7 @@ export function insightRequests(eventMap) {
           dimensions: dims("firstUserSource"),
           metrics: mets("totalUsers"),
           orderBys: byUsers,
-          limit: 100,
+          limit: 10000,
         },
         {
           dateRanges: [FCUR],
@@ -110,7 +118,7 @@ export function insightRequests(eventMap) {
           metrics: mets("totalUsers"),
           dimensionFilter: funnelOnly,
           orderBys: byUsers,
-          limit: 1000,
+          limit: 10000,
         },
         {
           dateRanges: [FCUR],
@@ -145,31 +153,38 @@ function looksLikeId(t) {
 export function cleanLabel(raw) {
   const s = String(raw ?? "")
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, " ")
-    .split(/[?#]/)[0]
+    .normalize("NFKC")
     .replace(/%(?:25)+/g, "%")
+    .split(/[?#]|%3f|%23/i)[0]
     .replace(/[^\s/@]+(?:@|%40)[^\s/]+/gi, "[email]")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "[id]")
     .replace(/[A-Za-z0-9_-]{16,}/g, (m) => (looksLikeId(m) ? "[id]" : m))
     .replace(/(^|\/)\d{6,}(?=\/|$)/g, "$1[id]")
+    .replace(/\d{8,}/g, "[number]")
     .replace(/\+?\(?\d[\d\s().-]{6,}\d/g, (m) => (m.replace(/\D/g, "").length >= 9 ? "[number]" : m))
     .trim();
   return (s.length > 80 ? `${s.slice(0, 79)}…` : s) || "(not set)";
 }
 
+// More rows exist than were returned, so any label may be missing part of its
+// count (or all of it). Nothing built from such a report can be exact.
+const cutOff = (report) => Number(report?.rowCount || 0) > rowsOf(report).length;
 const val = (r, i) => Number(r?.metricValues?.[i]?.value || 0);
 const rowsOf = (report) => (report?.rows || []).filter(Boolean);
 const dim = (r, i) => String(r?.dimensionValues?.[i]?.value ?? "");
 
 // Rows of a two-range report: GA4 appends the range name as the last dimension.
 // Event names are the project's own code, matched exactly, so they skip masking.
-function splitRows(report, clean = cleanLabel) {
+// `past` names the ranges that add up to the earlier period.
+function splitRows(report, clean = cleanLabel, past = ["base"]) {
   const out = new Map();
   for (const r of rowsOf(report)) {
     const n = r.dimensionValues?.length || 0;
     const range = dim(r, n - 1);
     const label = n > 1 ? clean(dim(r, 0)) : "";
     const row = out.get(label) || { label, cur: 0, base: 0, curEngaged: 0, baseEngaged: 0 };
-    const k = range === "base" ? "base" : "cur";
+    const k = range === "cur" ? "cur" : past.includes(range) ? "base" : null;
+    if (!k) continue;
     row[k] += val(r, 0);
     row[`${k}Engaged`] += val(r, 1);
     out.set(label, row);
@@ -282,12 +297,12 @@ function readChange(days) {
 // change than its usual share of visits: "desktop fell" explains nothing if
 // desktop is 90% of visits every week.
 function readDriver(rowsBy, change) {
-  if (!change.unusual || !change.weeks) return null;
+  if (!change.unusual) return null;
   const total = change.current - change.normal;
   let best = null;
   for (const [key, name] of DIMENSIONS) {
     for (const r of rowsBy[key]) {
-      if (r.label === "(not set)") continue;
+      if (r.label === "(not set)" || r.label === "(other)") continue;
       const normal = r.base / change.weeks;
       const delta = r.cur - normal;
       if (Math.sign(delta) !== Math.sign(total) || Math.abs(delta) < 10) continue;
@@ -351,7 +366,8 @@ function readFunnel(reports, authSignups, eventMap) {
     for (const step of Object.keys(picked)) if (picked[step] === dim(r, 1)) row[step] += val(r, 0);
   }
   const tracked = { signup: !!picked.signup, activation: !!picked.activation, paid: !!picked.paid };
-  const sources = [...src.values()]
+  const tooManySources = cutOff(bySource) || cutOff(bySourceEvent);
+  const sources = tooManySources ? [] : [...src.values()]
     .sort((a, b) => b.visit - a.visit || b.paid - a.paid)
     .slice(0, 8)
     .map((r) => ({
@@ -361,7 +377,7 @@ function readFunnel(reports, authSignups, eventMap) {
       activation: tracked.activation ? r.activation : null,
       paid: tracked.paid ? r.paid : null,
     }));
-  return { days: FUNNEL_DAYS, steps, sources };
+  return { days: FUNNEL_DAYS, steps, sources, tooManySources };
 }
 
 // The biggest drop-off: a step that got clearly worse beats the step that
@@ -415,10 +431,12 @@ export function buildBrief(input) {
     throw new Error("Google Analytics did not return every report, so no brief can be written.");
   const days = dailySeries(a?.[0], now);
   const change = readChange(days);
-  const rowsBy = {
-    source: splitRows(a?.[1]), page: splitRows(a?.[2]),
-    country: splitRows(a?.[3]), device: splitRows(a?.[4]),
-  };
+  // Only the weeks `change` calls normal, so every table adds up to its total.
+  const past = PAST.slice(0, Math.max(0, change.weeks - 1)).map((r) => r.name);
+  const rowsBy = {};
+  const tooMany = DIMENSIONS.filter((_, i) => cutOff(a[i + 1])).map(([key]) => key);
+  DIMENSIONS.forEach(([key], i) =>
+    (rowsBy[key] = tooMany.includes(key) ? [] : splitRows(a[i + 1], cleanLabel, past)));
   const driver = readDriver(rowsBy, change);
   const funnel = readFunnel(b || [], authSignups, eventMap);
   const dropoff = readDropoff(funnel);
@@ -450,6 +468,10 @@ export function buildBrief(input) {
     else if (seen > authSignups * 1.3)
       checks.push(`Analytics recorded ${n0(seen)} people signing up in 28 days but Firebase Auth shows ${n0(authSignups)} new accounts, so the ${step.signup.event} event probably also fires on sign-in.`);
   }
+  for (const key of tooMany)
+    checks.push(`There are too many different ${{ source: "sources", page: "landing pages", country: "countries", device: "devices" }[key]} to compare exactly, so they are left out of this brief.`);
+  if (funnel.tooManySources)
+    checks.push("There are too many different sources to count exactly, so the funnel is not split by source.");
   const missing = funnel.steps.filter((s) => s.key !== "visit" && !s.event);
   if (missing.length)
     checks.push(`Not tracked yet: ${missing.map((s) => `${s.label.toLowerCase()} (send “${funnelEvents(eventMap)[s.key][0]}”, or tell Aerie which event you use)`).join(", ")}.`);
@@ -469,14 +491,15 @@ export function buildBrief(input) {
   else if (status === "change")
     headline = `Visits are ${change.direction} ${n0(Math.abs(change.pct ?? 0))}%: ${n0(change.current)} this week, against ${n0(change.normal)} in a normal week.`;
   else if (Math.abs(change.pct ?? 0) >= 15)
-    headline = `${n0(change.current)} visits this week, against the usual ${n0(change.normal)}. ${change.late ? "The last day or two may still be arriving." : "That is within this project's normal swings."}`;
+    headline = `${n0(change.current)} visits this week, against the usual ${n0(change.normal)}. ${change.late ? "The last day or two may still be arriving." : change.current >= change.low && change.current <= change.high ? "That is within this project's normal swings."
+      : `That is ${change.direction === "up" ? "more" : "fewer"} than any of the last ${change.weeks} weeks, but not by enough to be sure it is a real change.`}`;
   else headline = `A normal week: ${n0(change.current)} visits, against the usual ${n0(change.normal)}.`;
 
   // Where it shows up, and what lines up with it. Never "because".
   const likely = [];
   if (silent) likely.push("Either the site is down or the tracking code stopped loading. The numbers alone cannot tell which.");
   else if (driver) {
-    likely.push(`Most of the change (${p0(driver.share)}) is in ${segment(driver)}: ${n0(driver.current)} this week, normally ${n0(driver.normal)}.`);
+    likely.push(`${driver.share > 0.5 ? "Most" : "The largest part"} of the change (${p0(driver.share)}) is in ${segment(driver)}: ${n0(driver.current)} this week, normally ${n0(driver.normal)}.`);
     if (bots) likely.push(`Only ${p0(driver.engagedRate)} of those visits were engaged, against ${p0(usualEngaged)} normally, so they look automated.`);
   } else if (change.unusual) likely.push("The change is spread across sources, pages, countries and devices, so no single one stands out.");
   if (change.unusual) {
@@ -489,6 +512,7 @@ export function buildBrief(input) {
   }
 
   // What to do: exactly one thing, most urgent first.
+  const wanted = funnelEvents(eventMap);
   let action;
   const act = (priority, text, evidence) => (action = action || { priority, text, evidence });
   if (status === "nodata") act(15, "Open the site and check that Google Analytics is installed and sending data.", "visits");
@@ -508,14 +532,14 @@ export function buildBrief(input) {
       : driver?.dimension === "page" ? `Add a clear signup step to “${driver.label}” while people are landing there.`
       : "Check in the funnel below whether the extra visits are signing up before you do more of it.", driver?.dimension || "funnel");
   if (step.signup.from !== "analytics" && step.visit.users >= MIN_STEP)
-    act(50, "Send a “sign_up” event when an account is created, so you can see which sources bring real users.", "funnel");
+    act(50, `Send the event “${wanted.signup[0]}” when an account is created, so you can see which sources bring real users.`, "funnel");
   if (step.paid.from === "missing" && step.signup.users >= 10)
-    act(48, "Send a “purchase” event when someone pays, so you can see which sources bring paying users.", "funnel");
+    act(48, `Send the event “${wanted.paid[0]}” when someone pays, so you can see which sources bring paying users.`, "funnel");
   if (step.activation.from === "missing" && step.signup.users >= 10)
-    act(45, "Send an “activate” event the first time someone gets real value, so you can see who stalls after signup.", "funnel");
+    act(45, `Send the event “${wanted.activation[0]}” the first time someone gets real value, so you can see who stalls after signup.`, "funnel");
   const best = bestSource(funnel);
   if (best) act(42, `Put more effort into “${best.source}”: ${p0(best.rate)} of its visitors sign up, against ${p0(best.rest)} from everywhere else.`, "funnel");
-  if (dropoff) act(35, `Work on “${dropoff.fromLabel}” to “${dropoff.toLabel}”: ${n0(dropoff.fromUsers - dropoff.toUsers)} of ${n0(dropoff.fromUsers)} people stop there.`, "funnel");
+  if (dropoff) act(35, `Work on “${dropoff.fromLabel}” to “${dropoff.toLabel}”: in 28 days ${n0(dropoff.fromUsers)} people did the first and ${n0(dropoff.toUsers)} did the second.`, "funnel");
   if (status === "steady") act(12, "Nothing needs fixing here this week.", "visits");
   act(10, "Bring in more visitors first. There are too few to learn from changes on the site.", "source");
 
@@ -524,18 +548,21 @@ export function buildBrief(input) {
     evidence[key] = rowsBy[key]
       .map((r) => ({
         label: r.label, current: r.cur,
-        normal: change.weeks ? Math.round(r.base / change.weeks) : null,
+        normal: change.enoughHistory ? Math.round(r.base / change.weeks) : null,
       }))
       .sort((x, y) => Math.abs(y.current - (y.normal || 0)) - Math.abs(x.current - (x.normal || 0)))
       .slice(0, 6);
 
   const { score, ...publicChange } = change;
+  // Without a single full earlier week, normal is unknown, not 0.
+  if (!change.weeks) Object.assign(publicChange, { normal: null, low: null, high: null, direction: "flat" });
   return {
     id, name: cleanLabel(name), status, headline, likely, bots,
     change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null },
     driver: driver && { dimension: driver.dimension, label: driver.label, current: driver.current, normal: driver.normal, share: driver.share },
     funnel, dropoff, action, checks,
     evidence: { days: days.map(({ date, visits }) => ({ date, visits })), ...evidence },
+    tooMany,
   };
 }
 

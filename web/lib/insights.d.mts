@@ -28,6 +28,8 @@ export interface Funnel {
   days: number;
   steps: FunnelStep[];
   sources: SourceRow[];
+  /** More sources than could be read, so `sources` is left empty. */
+  tooManySources: boolean;
 }
 export interface Dropoff {
   from: StepKey;
@@ -55,10 +57,11 @@ export interface Brief {
   bots: boolean;
   change: {
     current: number;
-    normal: number;
+    /** normal, low and high are null before the first full earlier week. */
+    normal: number | null;
     weeks: number;
-    low: number;
-    high: number;
+    low: number | null;
+    high: number | null;
     late: boolean;
     unusual: boolean;
     pct: number | null;
@@ -85,6 +88,8 @@ export interface Brief {
   evidence: Record<DimensionKey, EvidenceRow[]> & {
     days: { date: string; visits: number }[];
   };
+  /** Breakdowns with more rows than could be read. Their evidence is empty. */
+  tooMany: DimensionKey[];
 }
 export interface EstateBrief {
   headline: string;

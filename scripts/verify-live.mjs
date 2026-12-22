@@ -126,7 +126,9 @@ function insightReport(b, r) {
       // GA4 adds the date range's name as the last dimension.
       rows: Object.entries(b[DIM_KEY[dims[0]]]).flatMap(([label, [cur, normal]]) => [
         row([label, "cur"], [cur, cur * 0.6]),
-        row([label, "base"], [normal * 4, normal * 4 * 0.6]),
+        row([label, "weeks12"], [normal * 2, normal * 1.2]),
+        row([label, "week3"], [normal, normal * 0.6]),
+        row([label, "week4"], [normal, normal * 0.6]),
       ]),
     };
   if (!dims.length)

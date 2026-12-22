@@ -478,12 +478,12 @@ export function summarizeAccounts(
 export async function fetchAuthBreakdown(
   token: string,
   projectId: string,
-  opts: { userCount?: number | null; timeZone?: string } = {}
+  opts: { userCount?: number | null; timeZone?: string; days?: number } = {}
 ): Promise<AuthBreakdown | null> {
   // Keyed by id: a signup arriving between pages shifts the offsets and would
   // otherwise count the account on the page boundary twice.
   const users = new Map<string, any>();
-  const since = Date.now() - (TRAFFIC_DAYS + 2) * 86_400_000;
+  const since = Date.now() - ((opts.days ?? TRAFFIC_DAYS) + 2) * 86_400_000;
   let complete = false;
   try {
     for (let page = 0; page < AUTH_MAX_PAGES; page++) {

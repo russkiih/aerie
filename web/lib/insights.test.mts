@@ -18,7 +18,7 @@ const daily = (f: (ago: number) => number, engaged = 0.5) => ({
 // [label, this week, a normal week, engaged share this week]
 type Seg = [string, number, number, number?];
 const seg = (rows: Seg[]) => ({
-  rows: rows.flatMap(([l, c, n, e = 0.5]) => [row([l, "cur"], [c, c * e]), row([l, "base"], [n * 4, n * 2])]),
+  rows: rows.flatMap(([l, c, n, e = 0.5]) => [row([l, "cur"], [c, c * e]), row([l, "weeks12"], [n * 2, n]), row([l, "week3"], [n, n / 2]), row([l, "week4"], [n, n / 2])]),
 });
 function make(o: {
   days?: (ago: number) => number; source?: Seg[]; page?: Seg[]; country?: Seg[]; device?: Seg[];
@@ -216,4 +216,58 @@ test("the account total includes projects too new to compare", () => {
   const e = buildEstateBrief([make({}), fresh]);
   assert.equal(e.total, 640);
   assert.deepEqual([e.current, e.normal, e.compared], [140, 140, 1]);
+});
+
+test("a launch week never inflates the normal of a source", () => {
+  const days = (ago: number) => (ago <= 27 ? 100 : 0);
+  const steady = make({ days, source: [["google", 700, 700]] });
+  assert.equal(steady.change.normal, 700);
+  assert.equal(steady.evidence.source[0].normal, 700);
+  const doubled = make({ days: (a) => (a <= 7 ? 200 : days(a)), source: [["google", 700, 700], ["news.site", 700, 0]] });
+  assert.equal(doubled.driver?.label, "news.site");
+  // With one week of history nothing is called normal.
+  assert.equal(make({ days: (a) => (a <= 14 ? 100 : 0), source: [["google", 700, 700]] }).evidence.source[0].normal, null);
+});
+
+test("a drop outside every recent week is not called a normal swing", () => {
+  const b = make({ days: (a) => (a <= 7 ? 810 : 1000) });
+  assert.equal(b.status, "steady");
+  assert.match(b.headline, /fewer than any of the last 4 weeks/);
+});
+
+test("advice uses the project's own event name", () => {
+  const b = buildBrief({ id: "d", name: "D", now: NOW, eventMap: { signup: "workspace_created" },
+    reports: [[daily(() => 20), {}, {}, {}, {}], [{ rows: [row(["cur"], [500])] }, {}, {}, {}, {}]] });
+  assert.match(b.action.text, /workspace_created/);
+});
+
+test("the overflow row is never named, and most means more than half", () => {
+  const up = (a: number) => (a <= 7 ? 200 : 100);
+  assert.equal(make({ days: up, page: [["(other)", 900, 200]] }).driver, null);
+  assert.match(make({ days: up, source: [["a.com", 290, 0]] }).likely[0], /^The largest part of the change \(41%\)/);
+});
+
+test("a cut-off report is left out, never shown as exact numbers", () => {
+  const cut = (rows: Seg[]) => ({ ...seg(rows), rowCount: 99999 });
+  const reports = [
+    [daily(drop), seg([["google", 10, 70], ["bing", 46, 70]]), cut([["/launch", 0, 500]]), seg([]), seg([])],
+    [{ rows: [row(["cur"], [500])] }, {}, { rows: [row(["google"], [400])], rowCount: 20000 }, {}, {}],
+  ];
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports });
+  assert.notEqual(b.driver?.dimension, "page");
+  assert.deepEqual(b.evidence.page, []);
+  assert.deepEqual(b.tooMany, ["page"]);
+  assert.equal(b.driver?.label, "google");
+  assert.deepEqual(b.funnel.sources, []);
+  assert.match(b.checks.join(" "), /too many different landing pages.*not split by source/);
+});
+
+test("no earlier week means normal is unknown, not zero", () => {
+  const b = make({ days: (a) => (a <= 5 ? 20 : 0) });
+  assert.equal(b.change.normal, null);
+  assert.equal(b.change.direction, "flat");
+});
+
+test("in-app purchases are not payments, because free trials send them too", () => {
+  assert.equal(make({ events: [["in_app_purchase", 50, 40]] }).funnel.steps[3].users, null);
 });

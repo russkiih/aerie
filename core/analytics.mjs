@@ -135,6 +135,7 @@ const notesOf = (reports) => [...new Set(reports.flatMap(notes))];
 
 // The engine lists only the largest sources. Say so when there were more.
 function sourceNote(funnel, report) {
+  if (funnel.tooManySources) return [];
   const rows = report?.rows || [];
   const unread = Number(report?.rowCount || 0) > rows.length;
   const total = new Set(rows.map((r) => cleanLabel(dimension(r, 0)))).size;

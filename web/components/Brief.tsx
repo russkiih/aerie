@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Card, SectionLabel } from "@/components/ui";
 import { type LiveProject } from "@/lib/live";
-import { lastEmail } from "@/lib/hidden-projects";
 import { fetchBrief } from "@/lib/insights-live";
 import {
   eventNamesVersion,
@@ -50,8 +49,8 @@ function useBriefs(token: string | null, projects: LiveProject[], email: string 
   const run = useRef(0);
   // Re-render when event names are saved anywhere, so both views refetch.
   useSyncExternalStore(onEventNames, eventNamesVersion, () => 0);
-  // Until Google says who this is, the last account's names are a fair guess.
-  const account = email || lastEmail();
+  // No guessing before Google says who this is: another account may have used
+  // this browser. The default names apply until then.
   const jobs = projects.flatMap((p) =>
     p.traffic
       ? [{
@@ -62,7 +61,7 @@ function useBriefs(token: string | null, projects: LiveProject[], email: string 
             timeZone: p.traffic.timeZone,
             userCount: p.userCount,
           },
-          names: readEventNames(account, p.id),
+          names: readEventNames(email, p.id),
         }]
       : []
   );
@@ -491,7 +490,7 @@ export function ProjectBrief({
                 ]}
                 note={
                   change.weeks > 1
-                    ? `Normal is the average of the ${change.weeks} weeks before, which ran from ${count(change.low)} to ${count(change.high)}.`
+                    ? `Normal is the average of the ${change.weeks} weeks before, which ran from ${count(change.low ?? 0)} to ${count(change.high ?? 0)}.`
                     : "Not enough earlier weeks to say what is normal."
                 }
               />
@@ -503,6 +502,7 @@ export function ProjectBrief({
                 title={title}
                 used={action.evidence === key}
                 rows={brief.evidence[key]}
+                tooMany={brief.tooMany.includes(key)}
               />
             ))}
           </div>
@@ -536,6 +536,7 @@ function EvidenceTable({
   title,
   rows,
   used,
+  tooMany,
   note,
 }: {
   id: string;
@@ -543,6 +544,7 @@ function EvidenceTable({
   rows: EvidenceRow[];
   /** This is the table the advice is based on. */
   used: boolean;
+  tooMany?: boolean;
   note?: string;
 }) {
   return (
@@ -587,7 +589,7 @@ function EvidenceTable({
           </tbody>
         </table>
       ) : (
-        <p className="text-[12px] text-faint">{title}: nothing recorded.</p>
+        <p className="text-[12px] text-faint">{title}: {tooMany ? "too many to compare exactly." : "nothing recorded."}</p>
       )}
       {note && <p className="mt-1.5 text-[11.5px] leading-snug text-faint">{note}</p>}
     </div>
@@ -776,7 +778,7 @@ function EventNames({ projectId, email }: { projectId: string; email: string | n
         type="button"
         aria-expanded={open}
         onClick={() => {
-          setDraft(field(readEventNames(email || lastEmail(), projectId)));
+          setDraft(field(readEventNames(email, projectId)));
           setNote(null);
           setOpen(!open);
         }}

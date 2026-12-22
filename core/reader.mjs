@@ -24,7 +24,9 @@ function fb(args) {
     );
   }
   try {
-    return JSON.parse(out.slice(out.indexOf("{")));
+    const start = out.indexOf("{");
+    if (start < 0) throw new Error("no JSON in firebase output");
+    return JSON.parse(out.slice(start));
   } catch {
     throw new SafeError("The Firebase CLI gave an answer Aerie could not read. Update it with `npm install -g firebase-tools`.");
   }

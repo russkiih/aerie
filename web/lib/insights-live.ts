@@ -117,6 +117,7 @@ async function newAccounts(token: string, p: BriefProject): Promise<number | nul
   const auth = await fetchAuthBreakdown(token, p.id, {
     userCount: p.userCount,
     timeZone: p.timeZone,
+    days: FUNNEL_DAYS,
   });
   if (!auth) return null;
   const last = yesterdayIn(p.timeZone);

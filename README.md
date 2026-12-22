@@ -125,8 +125,9 @@ the "Ask Claude" copy button in Aerie.
 | `aerie_recent_events` | Event names and counts from the last 30 minutes |
 | `aerie_overview`, `aerie_list_projects`, `aerie_get_project`, `aerie_list_apps` | Project setup: apps, hosting, Firestore (these four need the Firebase CLI) |
 
-Every tool takes a Firebase project id, and only projects your own Google
-identity can see. Emails, phone numbers and ids in page paths are masked on a
+Most tools take a Firebase project id; `aerie_brief` without one covers every
+project. You only ever see projects your own Google identity can see, and the
+Firebase CLI can be signed in as a different one than the analytics tools. Emails, phone numbers and ids in page paths are masked on a
 best-effort basis; that is not a guarantee, so keep personal data out of your
 URLs. Tests: `cd mcp &&
 npm install && npm test`.
