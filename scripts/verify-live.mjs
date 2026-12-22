@@ -189,12 +189,16 @@ await ctx.route(/accounts\.google\.com\/gsi\/client/, (route) =>
       initTokenClient: (c) => ({ requestAccessToken() {
         const mode = localStorage.getItem("mock_gis") || "ok";
         (window.gisAsked = window.gisAsked || []).push({ scope: c.scope, granted: c.include_granted_scopes, hint: c.login_hint, prompt: c.prompt });
+        // The sign-in that reads projects; "mock_who" picks the account.
+        if (!/^openid email profile$/.test(c.scope))
+          return setTimeout(() => c.callback({ access_token: "full-" + (localStorage.getItem("mock_who") || "a") + Date.now(), expires_in: 3599, scope: c.scope }), Number(localStorage.getItem("mock_wait")) || 0);
+        const b = c.login_hint === "b@other.dev";
         if (mode === "hang") return;
         const wait = mode === "slow" ? 3000 : 0;
         if (mode === "click" && c.prompt === "none") return setTimeout(() => c.error_callback({ type: "popup_failed_to_open" }));
         const narrow = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile";
         setTimeout(() => c.callback({
-          access_token: mode === "wide" ? "id-wide" : mode === "other" ? "id-other" : "id-only", expires_in: 3599,
+          access_token: mode === "wide" ? "id-wide" : mode === "other" ? "id-other" : b ? "id-b" : "id-only", expires_in: 3599,
           scope: mode === "wide" ? narrow + " https://www.googleapis.com/auth/cloud-platform" : narrow }), wait);
       } }),
     } } };`,
@@ -217,7 +221,7 @@ await ctx.route(/googleapis\.com/, async (route) => {
 
   if (url.includes("/oauth2/v3/userinfo") && noUserInfo) return route.fulfill({ status: 500, headers: CORS, body: "{}" });
   if (url.includes("/oauth2/v3/userinfo"))
-    return j(route, { email: req.headers().authorization === "Bearer id-other" ? "someone@else.dev" : "russ@aerie.dev", name: "Russ" });
+    return j(route, { email: /id-other/.test(req.headers().authorization) ? "someone@else.dev" : /id-b$|full-b/.test(req.headers().authorization) ? "b@other.dev" : "russ@aerie.dev", name: "Russ" });
 
   if (url.startsWith("https://firebase.googleapis.com/v1beta1/projects?"))
     return j(route, { results: PROJECTS.map((p) => ({ projectId: p.id, projectNumber: p.number, displayName: p.name, state: "ACTIVE" })) });
@@ -460,7 +464,7 @@ await ctx.route(/cloudfunctions\.net\/(tier|checkout)/, async (route) => {
       body: JSON.stringify({ error: "invalid token" }),
     });
   const body = isTier
-    ? { tier: MOCK_TIER, status: MOCK_TIER === "pro" ? "trialing" : null }
+    ? /"id-b"/.test(route.request().postData() || "") ? { tier: "free", status: null } : { tier: MOCK_TIER, status: MOCK_TIER === "pro" ? "trialing" : null }
     : { url: "https://checkout.stripe.com/c/pay/mock-session" };
   return route.fulfill({
     status: 200,
@@ -1122,6 +1126,43 @@ await section.screenshot({ path: "live-sources-panels.png" });
   await tp.waitForTimeout(3500);
   say(posts() === before && (await tp.evaluate(() => localStorage.getItem("aerie_id_token_v2"))) === null, "sign-out drops a late answer");
 
+  // A click for one account is still open when another account signs in.
+  const expire = () => tp.evaluate(() => {
+    const t = JSON.parse(localStorage.getItem("aerie_token_v3"));
+    localStorage.setItem("aerie_token_v3", JSON.stringify({ ...t, exp: 1 }));
+  });
+  const refresh = tp.getByRole("button", { name: "Refresh" });
+  await open("click", { plan: "pro" });
+  await note.waitFor({ timeout: 15000 });
+  await tp.evaluate(() => { localStorage.setItem("mock_gis", "slow"); localStorage.setItem("mock_who", "b"); });
+  await tp.getByRole("button", { name: "Confirm with Google" }).click();
+  await expire();
+  await refresh.click();
+  await free.waitFor({ timeout: 15000 });
+  await tp.waitForTimeout(3500);
+  say((await free.count()) === 1 && (await tp.getByText("b@other.dev").count()) > 0, "another account never gets the first one's plan");
+  // The hourly renewal, and Google does not say whose it is.
+  await tp.evaluate(() => { localStorage.setItem("mock_gis", "ok"); localStorage.removeItem("mock_who"); });
+  await open("ok");
+  await tp.waitForTimeout(800);
+  noUserInfo = true;
+  await expire();
+  await refresh.click();
+  await ask.waitFor({ timeout: 15000 });
+  say((await free.count()) === 0 && (await tp.getByText("Checking your plan").count()) === 0, "a failed renewal ends in unknown, not in checking");
+  noUserInfo = false;
+  await tp.getByRole("button", { name: "Confirm with Google" }).click();
+  await ask.waitFor({ state: "detached", timeout: 15000 });
+  say((await upgrade.count()) === 0 && (await free.count()) === 0, "and one click brings Pro back");
+  // Signing out with Google's sign-in window still open.
+  await tp.evaluate(() => localStorage.setItem("mock_wait", "2000"));
+  await expire();
+  await refresh.click();
+  await tp.getByRole("button", { name: "Disconnect" }).click();
+  await tp.waitForTimeout(2800);
+  say((await tp.evaluate(() => localStorage.getItem("aerie_token_v3"))) === null, "signing out drops a sign-in that was still open");
+  await tp.evaluate(() => localStorage.removeItem("mock_wait"));
+
   gisBlocked = true;
   await open("off");
   await ask.waitFor({ timeout: 15000 });
@@ -1135,7 +1176,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
   await tp.getByRole("button", { name: /Start 7-day trial/ }).click();
   await tp.waitForURL(/checkout\.stripe\.com/, { timeout: 15000 });
   say(true, "checkout works once Google confirms");
-  say(sentToBackend.size === 1 && sentToBackend.has("id-only"), `backend only ever got the identity-only token (${[...sentToBackend].join(", ")})`);
+  say(sentToBackend.has("id-only") && [...sentToBackend].every((t) => t === "id-only" || t === "id-b"), `backend only ever got the identity-only token (${[...sentToBackend].join(", ")})`);
   await tp.close();
 }
 
