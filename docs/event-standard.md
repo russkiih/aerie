@@ -60,5 +60,9 @@ person, so older data is not affected by this.
 
 - The funnel covers the last 28 complete days and counts **people**, not events.
 - Steps are people who did each thing in that window, not a strict sequence.
+- Visitors who look automated (one source and city with many visits, almost none
+  engaged, gone within seconds) stay in the totals but are left out of the rates.
+- A step you started sending part way through the window says since when, and is
+  left out of the drop-off until it has the full 28 days.
 - A step with no event shows "not tracked", never zero. For signups, Aerie falls
   back to the number of new Firebase Auth accounts.
