@@ -55,6 +55,7 @@ const PAST = [
   { name: "week3", startDate: "28daysAgo", endDate: "22daysAgo" },
   { name: "week4", startDate: "35daysAgo", endDate: "29daysAgo" },
 ];
+const PAGE = 10000;
 const FCUR = { name: "cur", startDate: "28daysAgo", endDate: "yesterday" };
 const FPREV = { name: "base", startDate: "56daysAgo", endDate: "29daysAgo" };
 
@@ -154,6 +155,13 @@ export function insightRequests(eventMap) {
           dimensionFilter: funnelOnly,
           limit: 1000,
         },
+        {
+          dateRanges: [FCUR, FPREV],
+          dimensions: dims("firstUserSource", "city"),
+          metrics: mets("totalUsers"),
+          dimensionFilter: funnelOnly,
+          limit: 10000,
+        },
       ],
     },
   ];
@@ -185,6 +193,8 @@ export function cleanLabel(raw) {
     // Invisible characters could hide text from the person reading.
     .replace(/[\p{Cf}\p{DI}]/gu, "")
     .replace(/%(?:25)+/g, "%")
+    .replace(/%20/g, " ")
+    .replace(/%2b/gi, "+")
     .split(/[?#]|%3f|%23/i)[0]
     // Aerie quotes labels inside its own sentences, so a label may not close
     // the quote and carry on as if it were Aerie speaking.
@@ -195,6 +205,7 @@ export function cleanLabel(raw) {
     .replace(/[^\s/@]+(?:@|%40)[^\s/]+/gi, "[email]")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "[id]")
     .replace(/[A-Za-z0-9_-]{16,}/g, (m) => (looksLikeId(m) ? "[id]" : m))
+    .replace(/[A-Za-z0-9]{10,}/g, (m) => ((m.match(/\d(?=[A-Za-z])|[A-Za-z](?=\d)/g) || []).length >= 4 ? "[id]" : m))
     .replace(/(?<![A-Za-z0-9])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{10,}(?![A-Za-z0-9])/g, "[id]")
     .replace(/(^|\/)\d{6,}(?=\/|$)/g, "$1[id]")
     .replace(/\d{8,}/g, "[number]")
@@ -205,7 +216,17 @@ export function cleanLabel(raw) {
 
 // More rows exist than were returned, so any label may be missing part of its
 // count (or all of it). Nothing built from such a report can be exact.
-const cutOff = (report) => Number(report?.rowCount || 0) > rowsOf(report).length;
+// With several date ranges Google counts each label once in rowCount but sends
+// a row per range, so labels are compared with labels. A full page of rows is
+// treated as cut off too.
+const cutOff = (report, ranges = false) => {
+  const rows = rowsOf(report);
+  if (rows.length >= PAGE) return true;
+  const labels = ranges
+    ? new Set(rows.map((r) => JSON.stringify((r.dimensionValues || []).slice(0, -1).map((d) => d?.value)))).size
+    : rows.length;
+  return Number(report?.rowCount || 0) > labels;
+};
 // Google itself says rows were withheld, lumped into "(other)" or estimated.
 // What is present can be used with care; what is absent is unknown, not 0.
 const withheld = (report) => {
@@ -383,49 +404,92 @@ function placeRows(report, past) {
   return [...out.values()];
 }
 
-// Many visits, almost none engaged, gone within seconds, while the rest of the
-// site's visitors do engage. Without that contrast it could just as well be
-// broken tracking, so nothing is flagged. Counts: [visits, engaged, seconds, users].
-function flagAutomated(rows, k) {
-  const all = sum(rows, (r) => r[k][0]);
-  const odd = rows.filter(({ [k]: [visits, engaged, seconds] }) =>
-    visits >= 30 && visits >= all * 0.05 && engaged / visits < 0.1 && seconds / visits < 5);
-  const rest = rows.filter((r) => !odd.includes(r));
-  const restVisits = sum(rest, (r) => r[k][0]);
-  const contrast = restVisits >= 30 && sum(rest, (r) => r[k][1]) / restVisits >= 0.2;
-  return contrast ? odd : [];
+// Many visits that last next to no time, each from a "new" person. Google's own
+// "engaged" mark is no help here: it can be set on a visit of 0 seconds, and
+// server farms often carry it. Time on the page is what they lack.
+// Counts: [visits, engaged, seconds, users].
+const looksAutomated = ([visits, , seconds, users]) =>
+  (visits >= 30 && seconds / visits < 5 || visits >= 10 && seconds / visits < 1) &&
+  (!users || visits / users <= 1.2);
+// Close to that line. Only used for a group that is over it in another period,
+// so machines at 6 seconds a visit last month are not taken for people.
+const leansAutomated = ([visits, , seconds, users]) =>
+  visits > 0 && seconds / visits < 8 && (!users || visits / users <= 1.2);
+
+// The rows that look automated in one period, judged on that period alone: a
+// newsletter whose page broke this week was still read by people before.
+// `known` = groups flagged elsewhere, `spared` = groups where people signed up.
+// Nothing is flagged unless other visits show time on the page: otherwise it
+// could just as well be that time is not being measured.
+function flagAutomated(rows, k, known, spared) {
+  const over = (r) => looksAutomated(r.cur) || looksAutomated(r.base) || known?.has(placeKey(r));
+  const odd = rows.filter((r) => !spared?.has(placeKey(r)) && (looksAutomated(r[k]) || (over(r) && leansAutomated(r[k]))));
+  const timed = sum(rows, (r) => sum([r.cur, r.base], (v) => (v[0] && v[2] / v[0] >= 10 ? v[0] : 0)));
+  // Already flagged over the month: there, time was being measured.
+  return timed >= 5 || known?.size ? odd : [];
 }
+const placeKey = (r) => JSON.stringify([r.source, r.city]);
 
 const place = (g) => `${g.source === "(direct)" ? "no recorded source" : `source “${g.source}”`}, ${g.city === "(not set)" ? "unknown city" : g.city}`;
 
-// People in the last 28 days, and the 28 before, who look automated.
-function readAutomated(report, totals) {
-  if (!report || cutOff(report)) return null;
+const mostly = (list, size) => {
+  const top = [...list].sort((x, y) => size(y) - size(x))[0];
+  return `${size(top) >= sum(list, size) / 2 ? "mostly" : "the largest group is"} ${place(top)}`;
+};
+
+// Groups where a real share of people did a funnel step are people.
+function sparedPlaces(rows, events) {
+  const did = new Map();
+  for (const r of rowsOf(events)) {
+    const key = placeKey({ source: cleanLabel(dim(r, 0)), city: cleanLabel(dim(r, 1)) });
+    did.set(key, (did.get(key) || 0) + val(r, 0));
+  }
+  return new Set(rows.map(placeKey).filter((key, i) => did.get(key) >= Math.max(2, (rows[i].cur[3] + rows[i].base[3]) * 0.01)));
+}
+
+// People in the last 28 days, and the 28 before, who look automated. null when
+// Google did not send enough to tell.
+function readAutomated(report, events, totals, totalsKnown) {
+  if (!report || !totalsKnown || cutOff(report, true) || cutOff(events, true)) return null;
   const rows = placeRows(report, ["base"]);
-  const now = flagAutomated(rows, "cur"), before = flagAutomated(rows, "base");
+  const spared = sparedPlaces(rows, events);
+  const now = flagAutomated(rows, "cur", null, spared), before = flagAutomated(rows, "base", null, spared);
+  if (withheld(report) && !now.length) return null;
   // One person can appear in two groups, so this is "about", never above the total.
   const users = (list, k, total) => Math.min(Math.max(0, (total || 0) - 1), sum(list, (r) => r[k][3]));
   const bySource = {};
   for (const r of now) bySource[r.source] = (bySource[r.source] || 0) + r.cur[3];
   return {
-    users: users(now, "cur", totals.cur), of: totals.cur, previous: users(before, "base", totals.base), bySource,
-    groups: now.sort((x, y) => y.cur[3] - x.cur[3]).slice(0, 5).map((r) => ({
-      source: r.source, city: r.city, visits: r.cur[0], users: r.cur[3],
-      engagedRate: r.cur[1] / r.cur[0], secondsPerVisit: Math.round(r.cur[2] / r.cur[0]),
-    })),
+    spared, keys: new Set([...now, ...before].map(placeKey)), bySource,
+    shown: {
+      users: users(now, "cur", totals.cur), of: totals.cur, previous: users(before, "base", totals.base),
+      groups: now.sort((x, y) => y.cur[3] - x.cur[3]).slice(0, 5).map((r) => ({
+        source: r.source, city: r.city, visits: r.cur[0], users: r.cur[3],
+        engagedRate: r.cur[1] / r.cur[0], secondsPerVisit: Math.round(r.cur[2] / r.cur[0]),
+      })),
+      text: now.length ? `${mostly(now, (r) => r.cur[3])}, about ${Math.round(sum(now, (r) => r.cur[2]) / sum(now, (r) => r.cur[0]))} seconds per visit` : null,
+    },
   };
 }
 
-// How much of an unusual change is visits that look automated.
-function automatedShift(report, change, past) {
-  if (!report || !change.unusual || cutOff(report)) return null;
+// This week's visits that look automated, against a normal week, and how much
+// of an unusual change they make up.
+function readWeekly(report, change, past, month) {
+  // Withheld rows would make a steady group look new, or gone.
+  if (!report || !month || cutOff(report, true) || withheld(report)) return null;
   const rows = placeRows(report, past);
-  const odd = [...new Set([...flagAutomated(rows, "cur"), ...flagAutomated(rows, "base")])];
-  const cur = sum(odd, (r) => r.cur[0]), normal = sum(odd, (r) => r.base[0]) / change.weeks;
-  const share = (cur - normal) / (change.current - change.normal);
-  if (!odd.length || !(share >= 0.5)) return null;
-  const top = odd.sort((x, y) => Math.abs(y.cur[0] - y.base[0] / change.weeks) - Math.abs(x.cur[0] - x.base[0] / change.weeks))[0];
-  return { visits: cur, normal: Math.round(normal), share: Math.min(1, share), top: place(top) };
+  const weeks = change.weeks || 1;
+  const now = flagAutomated(rows, "cur", month.keys, month.spared), before = flagAutomated(rows, "base", month.keys, month.spared);
+  const perWeek = (i) => sum(before, (r) => r.base[i]) / weeks;
+  const visits = sum(now, (r) => r.cur[0]), normal = perWeek(0);
+  const out = { known: now.length + before.length > 0, visits, normal, engaged: sum(now, (r) => r.cur[1]), normalEngaged: perWeek(1), share: 0, bySource: {} };
+  for (const r of now) (out.bySource[r.source] ||= { cur: 0, base: 0 }).cur += r.cur[0];
+  for (const r of before) (out.bySource[r.source] ||= { cur: 0, base: 0 }).base += r.base[0];
+  if (change.unusual) out.share = Math.min(1, (visits - normal) / (change.current - change.normal));
+  const move = (r) => Math.abs((now.includes(r) ? r.cur[0] : 0) - (before.includes(r) ? r.base[0] / weeks : 0));
+  const all = [...new Set([...now, ...before])];
+  out.text = all.length ? mostly(all, move) : "";
+  return out;
 }
 
 // ── funnel ──────────────────────────────────────────────────────────────────
@@ -452,13 +516,13 @@ function readFunnel(reports, authSignups, authUnread, eventMap, extra, days) {
   const total = (n) => (withheld(totals) && !n ? null : n);
   const rows = splitRows(events, String);
   const { picked, comparable } = pickEvents(rows, eventMap);
-  const gaps = cutOff(events) || withheld(events);
-  const automated = readAutomated(extra?.[0], t);
+  const gaps = cutOff(events, true) || withheld(events);
+  const automated = readAutomated(extra?.[0], extra?.[3], t, total(t.cur) != null);
   // The first day an event was seen, when that is clearly inside the window
   // and it was never seen before it: tracking began part way through.
   const windowStart = days[days.length - FUNNEL_DAYS + 3].date;
   const since = (r) => {
-    if (r.base > 0 || !extra?.[2]) return null;
+    if (r.base > 0 || gaps || !extra?.[2] || withheld(extra[2])) return null;
     const first = rowsOf(extra[2]).filter((x) => dim(x, 0) === r.label && val(x, 0) > 0).map((x) => dim(x, 1)).sort()[0];
     return first && first >= windowStart ? first : null;
   };
@@ -469,7 +533,7 @@ function readFunnel(reports, authSignups, authUnread, eventMap, extra, days) {
     // An event with nobody earlier was most likely not sent yet, so the
     // earlier number is unknown rather than 0.
     if (r) return {
-      key, label: STEP_LABELS[key], event: picked[key], from: "analytics",
+      key, label: STEP_LABELS[key], event: picked[key], from: gaps && !r.cur ? "unread" : "analytics",
       users: gaps && !r.cur ? null : r.cur,
       previous: comparable[key] && r.base > 0 ? r.base : null,
       since: comparable[key] ? since(r) : null,
@@ -510,8 +574,7 @@ function readFunnel(reports, authSignups, authUnread, eventMap, extra, days) {
       activation: part("activation", r.activation),
       paid: part("paid", r.paid),
     }));
-  const { bySource: _, ...shown } = automated || {};
-  return { days: FUNNEL_DAYS, steps, sources, tooManySources, automated: automated && shown };
+  return { days: FUNNEL_DAYS, steps, sources, tooManySources, automated: automated && automated.shown, month: automated };
 }
 
 // The biggest drop-off: a step that got clearly worse beats the step that
@@ -584,17 +647,37 @@ export function buildBrief(input) {
   // Only the weeks `change` calls normal, so every table adds up to its total.
   const past = PAST.slice(0, Math.max(0, change.weeks - 1)).map((r) => r.name);
   const rowsBy = {};
-  const tooMany = DIMENSIONS.filter((_, i) => cutOff(a[i + 1])).map(([key]) => key);
+  const tooMany = DIMENSIONS.filter((_, i) => cutOff(a[i + 1], true)).map(([key]) => key);
   DIMENSIONS.forEach(([key], i) =>
     (rowsBy[key] = tooMany.includes(key) ? [] : splitRows(a[i + 1], cleanLabel, past)));
   // With rows withheld a segment can look new or gone when it is neither, so
   // it can't explain a change, and only rows seen in both periods are shown.
   const patchy = DIMENSIONS.filter((_, i) => withheld(a[i + 1])).map(([key]) => key);
   for (const key of patchy) rowsBy[key] = rowsBy[key].filter((r) => r.cur > 0 && (r.base > 0 || !change.enoughHistory) && r.label !== "(other)");
-  const shift = automatedShift(c?.[1], change, past);
-  // Visits that look automated are never named as what grew the site.
-  const driver = shift ? null : readDriver(Object.fromEntries(DIMENSIONS.map(([key]) => [key, patchy.includes(key) ? [] : rowsBy[key]])), change);
-  const funnel = readFunnel(b || [], authSignups, authUnread, eventMap, c, days);
+  const { month, ...funnel } = readFunnel(b || [], authSignups, authUnread, eventMap, c, days);
+  const autoWeek = readWeekly(c?.[1], change, past, month);
+  // Everyone else, judged on their own: automated visits must neither hide
+  // people leaving or arriving nor be blamed for it.
+  const people = autoWeek?.known && change.enoughHistory
+    ? { current: Math.max(0, change.current - autoWeek.visits), normal: Math.max(0, change.normal - autoWeek.normal) } : null;
+  const moved = !!people && people.current + people.normal >= MIN_VISITS &&
+    Math.abs(people.current - people.normal) >= people.normal * 0.3 &&
+    Math.abs(noise(people.current, people.normal, change.weeks)) >= 4;
+  const peopleWay = people && people.current > people.normal ? "up" : "down";
+  // The total tells another story than the people do.
+  const masked = moved && (!change.unusual || change.direction !== peopleWay || autoWeek.share >= 0.5);
+  const shift = !masked && autoWeek?.share >= 0.5;
+  if (masked) Object.assign(change, { unusual: true, direction: peopleWay, pct: null, late: false });
+  // With a fair part of the change automated, only sources can be told apart
+  // from it; a page or country could be named because of them.
+  const mixed = masked || autoWeek?.share >= 0.15;
+  const driver = shift ? null : readDriver(Object.fromEntries(DIMENSIONS.map(([key]) => [key,
+    patchy.includes(key) || (mixed && key !== "source") ? []
+      : !mixed ? rowsBy[key]
+      : rowsBy[key].map((r) => {
+        const auto = autoWeek.bySource[r.label] || { cur: 0, base: 0 };
+        return { ...r, cur: Math.max(0, r.cur - auto.cur), base: Math.max(0, r.base - auto.base) };
+      })])), masked ? { ...change, ...people } : change);
   const dropoff = readDropoff(funnel);
   const step = Object.fromEntries(funnel.steps.map((s) => [s.key, s]));
 
@@ -604,10 +687,10 @@ export function buildBrief(input) {
   const usualEngaged = baseVisits ? sum(baseDays, (d) => d.engaged) / baseVisits : null;
   // Automated traffic opens a page and leaves: almost no engaged visits, where
   // this project normally has them.
-  const bots = !!shift && change.direction === "up" ||
+  const bots = shift && change.direction === "up" ||
     change.unusual && change.direction === "up" && !!driver && driver.current >= 20 &&
     driver.engagedRate < 0.1 && (usualEngaged ?? 0) >= 0.2;
-  const silent = change.unusual && change.current === 0;
+  const silent = !masked && change.unusual && change.current === 0;
 
   // Checks on the data itself.
   const checks = [];
@@ -628,13 +711,13 @@ export function buildBrief(input) {
     checks.push(`There are too many different ${{ source: "sources", page: "landing pages", country: "countries", device: "devices" }[key]} to compare exactly, so they are left out of this brief.`);
   if (funnel.tooManySources)
     checks.push("There are too many different sources to count exactly, so the funnel is not split by source.");
-  if (daysWithheld || patchy.length || b.slice(0, 4).some(withheld))
+  if (daysWithheld || patchy.length || [...b.slice(0, 4), ...(c || [])].some(withheld))
     checks.push("Google Analytics held back or estimated some numbers for this project (it does this to protect visitors' privacy, or on large sites), so some counts may be low or missing.");
   if (step.signup.from === "unread" && authUnread)
     checks.push("New Firebase Auth accounts could not be read in full, so the signup number is unknown.");
   for (const s of funnel.steps)
     if (s.since)
-      checks.push(`Tracking of “${s.label.toLowerCase()}” (${s.event}) starts on ${dayName(s.since)}, so its number covers only part of the ${FUNNEL_DAYS} days and is left out of the drop-off.`);
+      checks.push(`“${s.event}” was first seen on ${dayName(s.since)}. If you started sending it then, its number covers only part of the ${FUNNEL_DAYS} days, so it is left out of the drop-off for now.`);
     else if (s.event && s.users > 0 && s.previous == null)
       checks.push(`“${s.event}” has no comparable earlier number. If you started sending it recently, its count covers only part of the 28 days.`);
   // Only a name that plainly says money arrived goes without a warning.
@@ -668,33 +751,37 @@ export function buildBrief(input) {
       : `That is ${change.direction === "up" ? "more" : "fewer"} than any of the last ${change.weeks} weeks, but not by enough to be sure it is a real change.`}`;
   else headline = `A normal week: ${n0(change.current)} visits, against the usual ${n0(change.normal)}.`;
 
+  if (masked)
+    headline = `Visits that do not look automated are ${people.normal ? `${peopleWay} ${n0(Math.abs(people.current / people.normal - 1) * 100)}%` : "new"}: ${n0(people.current)} this week, against ${n0(people.normal)} in a normal week. With the automated ones, the total is ${n0(change.current)}, against ${n0(change.normal)}.`;
   if (shift) headline = headline.replace(/\.$/, `, but most of the ${change.direction === "up" ? "rise" : "drop"} is visits that look automated.`);
 
   // How good the visits are, next to how many there are.
   const weekly = (list) => sum(list, (d) => d.engaged);
   const engaged = unread ? null : {
-    current: curEngaged,
-    normal: change.enoughHistory ? Math.round(weekly(days.slice(-WEEK_DAYS * (change.weeks + 1), -WEEK_DAYS)) / change.weeks) : null,
+    current: Math.max(0, curEngaged - (autoWeek?.engaged || 0)),
+    normal: change.enoughHistory
+      ? Math.max(0, Math.round(weekly(days.slice(-WEEK_DAYS * (change.weeks + 1), -WEEK_DAYS)) / change.weeks - (autoWeek?.normalEngaged || 0)))
+      : null,
   };
   const quality = [];
   if (engaged && change.current)
-    quality.push(`${n0(engaged.current)} of this week's ${n0(change.current)} visits were engaged (stayed over 10 seconds, saw two pages or did something that counts)${engaged.normal == null ? "" : `, against ${n0(engaged.normal)} in a normal week`}.`);
+    quality.push(`${n0(engaged.current)} of this week's ${n0(change.current)} visits were engaged (stayed over 10 seconds, saw two pages or did something that counts)${autoWeek?.visits ? " and do not look automated" : ""}${engaged.normal == null ? "" : `, against ${n0(engaged.normal)} in a normal week`}.`);
   const auto = funnel.automated;
   if (auto?.users)
-    quality.push(`About ${n0(auto.users)} of ${n0(auto.of)} visitors in the last ${FUNNEL_DAYS} days look automated: mostly ${place(auto.groups[0])}, ${p0(auto.groups[0].engagedRate)} engaged. They are still counted in the totals, but left out of the rates.`);
-  if (c && !auto) checks.push("There are too many sources and cities to check for automated visits.");
-  const month = days.slice(-FUNNEL_DAYS);
-  if (c && !auto?.users && sum(month, (d) => d.visits) >= 100 && weekly(month) / sum(month, (d) => d.visits) < 0.1)
+    quality.push(`About ${n0(auto.users)} of ${n0(auto.of)} visitors in the last ${FUNNEL_DAYS} days look automated: ${auto.text}. They are still counted in the totals, but left out of the rates.`);
+  if (c && !auto) checks.push("Google Analytics did not send enough detail to check for automated visits.");
+  const window28 = days.slice(-FUNNEL_DAYS);
+  if (c && !auto?.users && sum(window28, (d) => d.visits) >= 100 && weekly(window28) / sum(window28, (d) => d.visits) < 0.1)
     checks.push("Almost no visits are engaged. Either most of them are automated or engagement is not being measured; the numbers alone cannot tell which.");
 
   // Where it shows up, and what lines up with it. Never "because".
   const likely = [];
   if (silent) likely.push("Either the site is down or the tracking code stopped loading. The numbers alone cannot tell which.");
-  else if (shift) likely.push(`About ${n0(shift.visits)} of this week's visits look automated, normally ${n0(shift.normal)}: mostly ${shift.top}. Almost none of them are engaged.`);
+  else if (shift) likely.push(`About ${n0(autoWeek.visits)} of this week's visits look automated, normally ${n0(autoWeek.normal)}: ${autoWeek.text}. They last next to no time.`);
   else if (driver) {
     likely.push(`${driver.share > 0.5 ? "Most" : "The largest part"} of the change (${p0(driver.share)}) is in ${segment(driver)}: ${n0(driver.current)} this week, normally ${n0(driver.normal)}.`);
     if (bots) likely.push(`Only ${p0(driver.engagedRate)} of those visits were engaged, against ${p0(usualEngaged)} normally, so they look automated.`);
-  }
+  } else if (mixed) likely.push(`About ${n0(autoWeek.visits)} of this week's visits look automated, normally ${n0(autoWeek.normal)}. No single source stands out in the rest.`);
   else if (change.unusual && (tooMany.length || patchy.length)) likely.push("Some breakdowns are incomplete, so Aerie cannot say where the change comes from.");
   else if (change.unusual) likely.push("The change is spread across sources, pages, countries and devices, so no single one stands out.");
   if (change.unusual) {
@@ -759,7 +846,7 @@ export function buildBrief(input) {
   if (!change.weeks) Object.assign(publicChange, { normal: null, low: null, high: null, direction: "flat" });
   return {
     id, name: cleanLabel(name), status, headline, quality, likely, bots,
-    change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null, engaged, automatedShare: shift && shift.share },
+    change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null, engaged, automatedShare: shift ? autoWeek.share : null },
     driver: driver && { dimension: driver.dimension, label: driver.label, current: driver.current, normal: driver.normal, share: driver.share },
     funnel, dropoff, action, checks,
     evidence: { days: days.map(({ date, visits }) => ({ date, visits: unread && !visits ? null : visits })), ...evidence },
@@ -804,8 +891,8 @@ export function buildEstateBrief(briefs) {
   else if (!comparable.length) headline = "Not enough history yet to compare this week with a normal one.";
   else if (!moved.length) headline = `Nothing unusual this week across ${plural(comparable.length)}.`;
   else {
-    const up = moved.filter((b) => b.change.direction === "up").map((b) => (b.change.automatedShare ? `${b.name} (mostly automated visits)` : b.name));
-    const down = moved.filter((b) => b.change.direction === "down").map((b) => (b.change.automatedShare ? `${b.name} (mostly automated visits)` : b.name));
+    const up = moved.filter((b) => b.change.direction === "up").map((b) => (b.change.automatedShare ? `${b.name} (mostly visits that look automated)` : b.name));
+    const down = moved.filter((b) => b.change.direction === "down").map((b) => (b.change.automatedShare ? `${b.name} (mostly visits that look automated)` : b.name));
     headline = [down.length && `${down.join(", ")} ${down.length > 1 ? "are" : "is"} down`, up.length && `${up.join(", ")} ${up.length > 1 ? "are" : "is"} up`]
       .filter(Boolean).join("; ") + " against a normal week.";
   }

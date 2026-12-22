@@ -41,6 +41,8 @@ export interface Funnel {
     of: number;
     previous: number;
     groups: { source: string; city: string; visits: number; users: number; engagedRate: number; secondsPerVisit: number }[];
+    /** The groups in words. null when there are none. */
+    text: string | null;
   } | null;
 }
 export interface Dropoff {

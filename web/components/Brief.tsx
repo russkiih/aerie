@@ -493,7 +493,7 @@ export function ProjectBrief({
                     normal: change.weeks ? change.normal : null,
                   },
                   ...(change.engaged
-                    ? [{ label: "Engaged", ...change.engaged }]
+                    ? [{ label: brief.funnel.automated?.users ? "Engaged, not automated" : "Engaged", ...change.engaged }]
                     : []),
                 ]}
                 note={
@@ -626,7 +626,7 @@ function stepRate({ steps, automated }: Funnel, i: number): string {
   const s = steps[i];
   if (s.key === "visit" && automated?.users)
     return `about ${count(automated.users)} look automated`;
-  if (s.since) return `tracked since ${shortDay(s.since)}`;
+  if (s.since) return `first seen ${shortDay(s.since)}`;
   // A step tracked for part of the window is no base for a rate, and visitors
   // who look automated are left out.
   const last = steps.slice(0, i).filter((x) => x.users != null && !x.since).pop();

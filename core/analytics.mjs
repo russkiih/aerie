@@ -332,6 +332,8 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
 
     const estate = buildEstateBrief(briefs);
     const byId = new Map(briefs.map((b) => [b.id, b]));
+    // Very large accounts: keep every project, with less about each.
+    const detailed = JSON.stringify(briefs.slice(0, DETAILED_BRIEFS).map((b) => [b.quality, b.likely, b.checks, b.notes])).length < 45000 ? DETAILED_BRIEFS : 8;
     return {
       headline: warning + estate.headline,
       complete: !missing && !estate.unread,
@@ -345,8 +347,8 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
       doFirst: estate.top,
       projects: estate.order.map((id, i) => {
         const b = byId.get(id);
-        const short = { id: b.id, name: b.name, status: b.status, headline: b.headline, ...(b.notes.length && (i < DETAILED_BRIEFS ? { notes: b.notes } : { hasNotes: true })) };
-        return i < DETAILED_BRIEFS ? { ...short, quality: b.quality, likely: b.likely, action: b.action.text, checks: b.checks } : short;
+        const short = { id: b.id, name: b.name, status: b.status, headline: b.headline, ...(b.notes.length && (i < detailed ? { notes: b.notes } : { hasNotes: true })) };
+        return i < detailed ? { ...short, quality: b.quality, likely: b.likely, action: b.action.text, checks: b.checks } : short;
       }),
       notLinked,
       failed,

@@ -121,6 +121,7 @@ function insightReport(b, r) {
     }
     return { metadata, rows };
   }
+  if (dims[1] === "city" && events.length) return { metadata, rows: [] };
   if (dims[1] === "city") {
     // Everyone from one city, engaged; b.auto adds [source, city, month, month before, week, normal week].
     const month = dims[0] === "firstUserSource";

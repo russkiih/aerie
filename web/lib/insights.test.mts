@@ -374,10 +374,11 @@ test("a checkout event mapped to paid is flagged, a payment is not", () => {
 
 // [source, city, this month, month before, engaged share, seconds per visit, this week, a normal week]
 type Place = [string, string, number, number, number, number, number, number];
-const extra = (places: Place[], since: [string, number][] = []) => [
+const extra = (places: Place[], since: [string, number][] = [], signups: [string, string, number][] = []) => [
   { rows: places.flatMap(([s, c, n, p, e, sec]) => [row([s, c, "cur"], [n, n * e, n * sec, n]), row([s, c, "base"], [p, p * e, p * sec, p])]) },
   { rows: places.flatMap(([s, c, , , e, sec, w, b]) => [row([s, c, "cur"], [w, w * e, w * sec]), row([s, c, "weeks12"], [b * 2, b * 2 * e, b * 2 * sec]), row([s, c, "week3"], [b, b * e, b * sec]), row([s, c, "week4"], [b, b * e, b * sec])]) },
   { rows: since.map(([n, ago]) => row([n, key(ago)], [3])) },
+  { rows: signups.map(([s, c, n]) => row([s, c, "cur"], [n])) },
 ];
 const withPlaces = (places: Place[], o: { days?: (a: number) => number; source?: Seg[]; users?: [number, number]; events?: [string, number, number][]; since?: [string, number][] } = {}) =>
   buildBrief({ id: "d", name: "D", now: NOW, reports: [
@@ -400,7 +401,7 @@ test("visitors who look automated are shown, and left out of the rates", () => {
   assert.match(b.quality.join(" "), /About 400 of 1,000 visitors.*Farville/);
 });
 
-test("low engagement everywhere is not called automated", () => {
+test("no time on the page anywhere is not called automated", () => {
   const b = withPlaces([["(direct)", "Farville", 400, 400, 0.01, 1, 100, 100], ["google", "Rome", 600, 600, 0.02, 2, 40, 40]]);
   assert.equal(b.funnel.automated?.users, 0);
   assert.doesNotMatch(b.quality.join(" "), /automated/);
@@ -413,14 +414,14 @@ test("growth made of automated visits is not credited to a source", () => {
   assert.equal(b.driver, null);
   assert.match(b.headline, /most of the rise is visits that look automated/);
   assert.match(b.action.text, /Do not act on this change/);
-  assert.match(buildEstateBrief([b]).headline, /D \(mostly automated visits\) is up/);
+  assert.match(buildEstateBrief([b]).headline, /D \(mostly visits that look automated\) is up/);
 });
 
 test("a step tracked for only a few days is no drop-off", () => {
   const b = withPlaces([["google", "Rome", 1000, 1000, 0.6, 60, 140, 140]], { events: [["sign_up", 6, 0]], since: [["sign_up", 2], ["sign_up", 1]] });
   assert.equal(b.funnel.steps[1].since, key(2));
   assert.equal(b.dropoff, null);
-  assert.match(b.checks.join(" "), /starts on 13 Jun/);
+  assert.match(b.checks.join(" "), /first seen on 13 Jun. If you started/);
 });
 
 test("a withheld table on a young project keeps what is known", () => {
@@ -432,4 +433,101 @@ test("a withheld table on a young project keeps what is known", () => {
   assert.deepEqual(b.evidence.source, [{ label: "google", current: 140, normal: null }]);
   assert.deepEqual(b.heldBack, ["source", "page"]);
   assert.match(buildEstateBrief([b]).headline, /Not enough history yet/);
+});
+
+test("time on the page decides, not Google's engaged mark", () => {
+  // Marked engaged but 0 seconds: automated. Short but repeat visits: a person.
+  const b = withPlaces([["(direct)", "Farville", 20, 0, 0.8, 0, 6, 4], ["google", "Rome", 40, 40, 0.5, 40, 10, 10]], { users: [60, 40] });
+  assert.equal(b.funnel.automated?.users, 20);
+  const places = extra([["google", "Rome", 40, 40, 0.5, 40, 10, 10]]);
+  places[0].rows.push(row(["(direct)", "Home", "cur"], [40, 10, 60, 4]));
+  const c = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 20), {}, {}, {}, {}], [{ rows: [row(["cur"], [44])] }, {}, {}, {}, {}], places] });
+  assert.equal(c.funnel.automated?.users, 0);
+});
+
+test("machines just over the line in one period are not people in it", () => {
+  const places = extra([["google", "Rome", 100, 100, 0.5, 40, 25, 25]]);
+  places[0].rows.push(row(["(direct)", "Farville", "cur"], [200, 30, 600, 200]), row(["(direct)", "Farville", "base"], [200, 50, 1200, 200]));
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 20), {}, {}, {}, {}], [{ rows: [row(["cur"], [300]), row(["base"], [300])] }, {}, {}, {}, {}], places] });
+  assert.deepEqual([b.funnel.automated?.users, b.funnel.automated?.previous], [200, 200]);
+});
+
+// Per week: [source, city, visits now, seconds now, visits normally, seconds normally]
+type Week = [string, string, number, number, number, number];
+const weekly = (rows: Week[], days: (a: number) => number, source: Seg[], signups: [string, string, number][] = []) => {
+  const x = extra([], [], signups);
+  x[0] = { rows: rows.flatMap(([s, c, n, sec, p, psec]) => [row([s, c, "cur"], [n + p * 3, 0, n * sec + p * 3 * psec, n + p * 3]), row([s, c, "base"], [p * 4, 0, p * 4 * psec, p * 4])]) };
+  x[1] = { rows: rows.flatMap(([s, c, n, sec, p, psec]) => [row([s, c, "cur"], [n, 0, n * sec]), ...["weeks12", "week3", "week4"].map((w, i) => row([s, c, w], [p * (i ? 1 : 2), 0, p * (i ? 1 : 2) * psec]))]) };
+  return buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(days), seg(source), seg([]), seg([]), seg([])], [{ rows: [row(["cur"], [2000]), row(["base"], [2000])] }, {}, {}, {}, {}], x] });
+};
+
+test("a real drop is never dismissed because the leftovers look automated", () => {
+  const b = weekly([["google", "Paris", 210, 60, 210, 60], ["newsletter", "London", 42, 1, 420, 60]],
+    (a) => (a <= 7 ? 36 : 90), [["google", 210, 210], ["newsletter", 42, 420]]);
+  assert.equal(b.driver?.label, "newsletter");
+  assert.match(b.action.text, /Check “newsletter”/);
+});
+
+test("a real surge is never dismissed because the group used to look automated", () => {
+  const b = weekly([["google", "Paris", 210, 60, 210, 60], ["(direct)", "(not set)", 700, 80, 28, 1]],
+    (a) => (a <= 7 ? 130 : 34), [["google", 210, 210], ["(direct)", 700, 28]]);
+  assert.doesNotMatch(b.headline + b.action.text, /automated|Do not act/);
+});
+
+test("automated visits under half of a rise are taken out before naming a source", () => {
+  const b = weekly([["google", "Paris", 420, 60, 420, 60], ["(direct)", "Farville", 315, 0, 0, 0], ["x.com", "Rome", 406, 60, 0, 0]],
+    (a) => (a <= 7 ? 163 : 60), [["google", 420, 420], ["(direct)", 315, 0], ["x.com", 406, 0]]);
+  assert.equal(b.driver?.label, "x.com");
+});
+
+test("automated visits cannot hide people leaving", () => {
+  const b = weekly([["google", "Paris", 140, 60, 420, 60], ["(direct)", "Farville", 280, 0, 0, 0]], () => 60, [["google", 140, 420], ["(direct)", 280, 0]]);
+  assert.equal(b.status, "change");
+  assert.match(b.headline, /do not look automated are down 67%: 140 this week, against 420/)
+  assert.match(b.action.text, /Check the site and signup/);
+});
+
+test("a group whose people sign up is not automated", () => {
+  const w: Week[] = [["google", "Paris", 210, 60, 210, 60], ["x.com", "Rome", 350, 4, 350, 4]];
+  assert.ok((weekly(w, () => 80, []).funnel.automated?.users ?? 0) > 0);
+  assert.equal(weekly(w, () => 80, [], [["x.com", "Rome", 112]]).funnel.automated?.users, 0);
+});
+
+test("withheld detail is not zero automated visits", () => {
+  const x: any[] = extra([["google", "Rome", 40, 40, 0.5, 40, 10, 10]]);
+  x[0].metadata = { subjectToThresholding: true };
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 20), {}, {}, {}, {}], [{ rows: [row(["cur"], [44])] }, {}, {}, {}, {}], x] });
+  assert.equal(b.funnel.automated, null);
+});
+
+test("rowCount counts labels, not one row per date range", () => {
+  const whole = { ...seg([["google", 100, 100], ["bing", 40, 40]]), rowCount: 2 };
+  const cut = { ...whole, rowCount: 3 };
+  const read = (r: object) => buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 20), r, {}, {}, {}], [{ rows: [row(["cur"], [500])] }, {}, {}, {}, {}]] }).tooMany;
+  assert.deepEqual(read(whole), []);
+  assert.deepEqual(read(cut), ["source"]);
+});
+
+test("people leaving with the machines is still people leaving, and arriving too", () => {
+  const down = weekly([["google", "Paris", 100, 60, 400, 60], ["(direct)", "Farville", 0, 0, 600, 1]], (a) => (a <= 7 ? 100 / 7 : 1000 / 7), [["google", 100, 400], ["(direct)", 0, 600]]);
+  assert.match(down.headline, /are down 75%/);
+  assert.match(down.action.text, /Check the site and signup/);
+  const up = weekly([["google", "Paris", 900, 60, 400, 60], ["(direct)", "Farville", 700, 0, 0, 0]], (a) => (a <= 7 ? 1600 / 7 : 400 / 7), [["google", 900, 400], ["(direct)", 700, 0]]);
+  assert.match(up.headline, /are up 125%/);
+  assert.doesNotMatch(up.action.text, /Do not act/);
+});
+
+test("phone numbers and mixed codes in paths are masked, plain words are not", () => {
+  assert.equal(cleanLabel("/verify/%2B1%20555%20123%204567"), "/verify/[number]");
+  assert.equal(cleanLabel("/magic/k3j9x7q2w5"), "/magic/[id]");
+  assert.equal(cleanLabel("/order/AB12CD34EF56"), "/order/[id]");
+  assert.equal(cleanLabel("/firebase2026/iphone15pro"), "/firebase2026/iphone15pro");
+});
+
+test("a group flagged over the month is flagged in a quiet week too", () => {
+  // Only 4 visits with time on the page in the weekly rows, 12 in the month.
+  const x = extra([["google", "Rome", 12, 12, 0.5, 60, 12, 12], ["(direct)", "Farville", 40, 0, 0.8, 0, 6, 14]]);
+  x[1] = { rows: [row(["google", "Rome", "cur"], [4, 2, 240]), row(["(direct)", "Farville", "cur"], [6, 4, 0]), row(["(direct)", "Farville", "weeks12"], [28, 20, 0])] };
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 5), {}, {}, {}, {}], [{ rows: [row(["cur"], [52]), row(["base"], [12])] }, {}, {}, {}, {}], x] });
+  assert.match(b.quality[0], /do not look automated/);
 });
