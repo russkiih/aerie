@@ -91,6 +91,10 @@ export interface Brief {
     engaged: { current: number; normal: number | null } | null;
     /** Share of an unusual change made of visits that last next to no time. */
     shortShare: number | null;
+    /** Total time on the site fell far below normal while visits did not. */
+    timeFell: boolean;
+    /** Visits changed, but the time spent on the site did not follow. */
+    flatTime: boolean;
   };
   driver: {
     dimension: DimensionKey;

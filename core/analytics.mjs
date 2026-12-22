@@ -27,6 +27,8 @@ const TIMEOUT_MS = 30_000;
 const MAX_REQUESTS = 6; // at once, across every tool call
 const MAX_PROJECT_PAGES = 20;
 const MAX_BRIEFS = 100;
+// The Claude connection refuses answers over 80,000 characters.
+const MAX_ESTATE_CHARS = 70_000;
 const DETAILED_BRIEFS = 25;
 const MAX_ROWS = 50;
 const PAGE_ROWS = 10_000;
@@ -332,9 +334,7 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
 
     const estate = buildEstateBrief(briefs);
     const byId = new Map(briefs.map((b) => [b.id, b]));
-    // Very large accounts: keep every project, with less about each.
-    const detailed = JSON.stringify(briefs.slice(0, DETAILED_BRIEFS).map((b) => [b.quality, b.likely, b.checks, b.notes])).length < 45000 ? DETAILED_BRIEFS : 8;
-    return {
+    const answer = (detailed) => ({
       headline: warning + estate.headline,
       complete: !missing && !estate.unread,
       visitsThisWeek: estate.total,
@@ -353,7 +353,13 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
       notLinked,
       failed,
       skipped,
-    };
+    });
+    // Very large accounts: keep every project, with less about each.
+    for (const detailed of [DETAILED_BRIEFS, 8, 2]) {
+      const out = answer(detailed);
+      if (JSON.stringify(out, null, 2).length < MAX_ESTATE_CHARS) return out;
+    }
+    return answer(0);
   }
 
   async function compare(projectId, days) {

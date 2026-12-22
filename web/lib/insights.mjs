@@ -527,10 +527,34 @@ function readAutomated(report, events, totals, totalsKnown) {
   };
 }
 
+// Three days in a row with visits and not one second on the page: time was not
+// being measured then (or almost everyone left at once), so nothing that rests
+// on time can be compared with those days.
+const timeGap = (days) => days.some((_, i) => i >= 2 && days.slice(i - 2, i + 1).every((d) => d.visits >= 5 && !d.seconds));
+
+// Total time on the site barely counts visits that leave at once, whoever makes
+// them, so it shows what the number of visits can hide. `fell` needs a week
+// well under every earlier one, on a site with enough visits for that to mean
+// something: a few long visits carry much of the time.
+function readTime(days, change) {
+  const used = days.slice(-WEEK_DAYS * (change.weeks + 1));
+  if (!change.enoughHistory || !change.current || timeGap(used)) return null;
+  const weeks = Array.from({ length: change.weeks + 1 }, (_, w) => sum(used.slice(w * WEEK_DAYS, (w + 1) * WEEK_DAYS), (d) => d.seconds));
+  const current = weeks.pop(), normal = sum(weeks) / change.weeks;
+  if (normal < 60) return null;
+  const ratio = current / normal;
+  // Smaller sites swing more by chance.
+  const [far, below] = change.normal < 500 ? [0.5, 0.7] : [0.6, 0.8];
+  return {
+    current, normal,
+    fell: change.normal >= 100 && ratio < far && current < below * Math.min(...weeks) && ratio < 0.75 * (change.current / change.normal),
+  };
+}
+
 // Whether an unusual change is mostly visits that last next to no time. This
 // only states what was measured: Google's numbers cannot tell how many of those
 // visits were people, so nothing is said about how people alone moved.
-function readShort(first, second, change, month) {
+function readShort(first, second, change, month, days) {
   if (!change.unusual || !change.current || !month || month.untimed) return null;
   // Withheld rows would make a steady group look new, or gone.
   if ([first, second].some((r) => !r || cutOff(r, true) || withheld(r))) return null;
@@ -538,6 +562,7 @@ function readShort(first, second, change, month) {
     [...rowsOf(first), ...rowsOf(second).filter((r) => dim(r, 2) !== "cur")],
     Array.from({ length: change.weeks }, (_, i) => `week${i + 1}`));
   // The period with more visits is the one that shows what came, or left.
+  if (timeGap(change.direction === "up" ? days.slice(-WEEK_DAYS) : days.slice(-WEEK_DAYS * (change.weeks + 1), -WEEK_DAYS))) return null;
   const k = change.direction === "up" ? "cur" : "base";
   const moved = (r) => r.cur[0] - r.base[0] / change.weeks;
   const total = change.current - change.normal;
@@ -673,7 +698,7 @@ const p0 = (r) => {
 };
 const duration = (s) => {
   const m = Math.round(s / 60);
-  return m < 120 ? `${m} minute${m === 1 ? "" : "s"}` : `${n0(m / 60)} hours`;
+  return m < 120 ? `${m} minute${m === 1 ? "" : "s"}` : `${m < 600 ? (m / 60).toFixed(1).replace(/\.0$/, "") : n0(m / 60)} hours`;
 };
 const dayName = (d) =>
   new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8))).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -721,7 +746,8 @@ export function buildBrief(input) {
   const patchy = DIMENSIONS.filter((_, i) => withheld(a[i + 1])).map(([key]) => key);
   for (const key of patchy) rowsBy[key] = rowsBy[key].filter((r) => r.cur > 0 && (r.base > 0 || !change.enoughHistory) && r.label !== "(other)");
   const { month, ...funnel } = readFunnel(b || [], authSignups, authUnread, eventMap, c, days);
-  const short = readShort(c?.[1], c?.[4], change, month);
+  const short = readShort(c?.[1], c?.[4], change, month, days);
+  const time = unread ? null : readTime(days, change);
   const driver = readDriver(Object.fromEntries(DIMENSIONS.map(([key]) => [key, patchy.includes(key) ? [] : rowsBy[key]])), change);
   const dropoff = readDropoff(funnel);
   const step = Object.fromEntries(funnel.steps.map((s) => [s.key, s]));
@@ -813,20 +839,19 @@ export function buildBrief(input) {
   const quality = [];
   if (engaged && change.current)
     quality.push(`${n0(engaged.current)} of this week's ${n0(change.current)} visits were engaged (stayed over 10 seconds, saw two pages or did something that counts)${engaged.normal == null ? "" : `, against ${n0(engaged.normal)} in a normal week`}.`);
-  // Total time on the site barely counts visits that leave at once, whoever
-  // makes them, so it shows what the number of visits can hide.
-  const spent = (list) => sum(list, (d) => d.seconds);
-  const time = unread || !change.enoughHistory ? null
-    : { current: spent(days.slice(-WEEK_DAYS)), normal: spent(days.slice(-WEEK_DAYS * (change.weeks + 1), -WEEK_DAYS)) / change.weeks };
-  if (time?.normal >= 60 && change.current)
+  if (time)
     quality.push(`Visitors spent ${duration(time.current)} on the site in total, against ${duration(time.normal)} in a normal week. Automated visits usually add almost nothing to this.`);
-  // More visits, but hardly more time spent on the site.
-  const hollow = !short && change.unusual && change.direction === "up" && time?.normal >= 60 &&
-    time.current / time.normal - 1 < (change.current / change.normal - 1) / 4;
-  if (hollow) headline = headline.replace(/\.$/, `, but the total time spent on the site ${time.current < time.normal * 0.8 ? "fell" : "did not grow with it"}.`);
-  // A normal number of visits can still hide far less time on the site.
-  const thin = status === "steady" && time?.normal >= 3600 && time.current / time.normal < Math.min(0.6, 0.75 * change.current / change.normal);
-  if (thin) headline = headline.replace(/\.$/, `, but the total time spent on the site fell by ${p0(1 - time.current / time.normal)}.`);
+  // Far less time on the site, which the number of visits does not show.
+  const hidden = !!time?.fell && (status === "steady" || (change.unusual && change.direction === "up"));
+  // More visits, but no more time spent on the site.
+  const hollow = !hidden && !short && change.unusual && change.direction === "up" && !!time && time.current < time.normal * 1.25;
+  // Fewer visits, but as much time as ever: what went away hardly read anything.
+  const held = change.unusual && change.direction === "down" && change.normal >= 100 && time?.current >= time?.normal * 0.9;
+  if (hidden) headline += ` Total time spent on the site fell by ${p0(1 - time.current / time.normal)}.`;
+  else if (hollow) headline += " Total time spent on the site did not grow with it.";
+  else if (held) headline += " Total time spent on the site held up.";
+  if (!unread && change.current && timeGap(days.slice(-WEEK_DAYS * (change.weeks + 1))))
+    checks.push("On some days in these weeks no time on the site was recorded at all, so time is left out of this brief. If you changed the tracking code, that is the likely reason.");
   const auto = funnel.automated;
   if (auto?.users)
     quality.push(`About ${n0(auto.users)} of ${n0(auto.of)} visitors in the last ${FUNNEL_DAYS} days look automated: ${auto.text}. They are still counted in the totals, but left out of the rates.`);
@@ -861,10 +886,10 @@ export function buildBrief(input) {
   const act = (priority, text, evidence) => (action = action || { priority, text, evidence });
   if (status === "nodata") act(15, "Open the site and check that Google Analytics is installed and sending data.", "visits");
   if (silent) act(100, "Open the site now. If it loads, check that the Google Analytics tag is still on the page.", "visits");
+  if (hidden) act(82, `Open the site now and go through it once: total time on it was ${duration(time.current)}, against ${duration(time.normal)} in a normal week, whatever the number of visits says.`, "visits");
   if (bots && short) act(70, "If you started an ad or a post this week, open the page it leads to: visitors leave at once. If not, do not act on this rise, because visits this short are often automated.", "visits");
   if (bots && driver) act(70, `Leave ${segment(driver)} out when you judge this week, and do not act on the rise until those visits show engagement.`, driver.dimension);
-  if (short && change.direction === "down" && time?.normal >= 60 && time.current >= time.normal * 0.8)
-    act(60, "Check that the pages you care about still get visits. Most of what went away lasted next to no time and total time on the site held up, so there may be nothing to fix.", "visits");
+  if (held) act(60, "Check that the pages you care about still get visits. Total time on the site held up, so what went away hardly read anything and there may be nothing to fix.", "visits");
   if (change.unusual && change.direction === "down")
     act(85, driver
       ? driver.dimension === "page" ? `Open “${driver.label}” and check that it loads, still ranks and is still linked.`
@@ -889,7 +914,6 @@ export function buildBrief(input) {
     act(48, `Send the event “${wanted.paid[0]}” when someone pays, so you can see which sources bring paying users.`, "funnel");
   if (step.activation.from === "missing" && step.signup.users >= 10)
     act(45, `Send the event “${wanted.activation[0]}” the first time someone gets real value, so you can see who stalls after signup.`, "funnel");
-  if (thin) act(43, `Open the site and go through it once: visits look normal, but total time on the site was ${duration(time.current)}, against ${duration(time.normal)} in a normal week.`, "visits");
   const best = step.signup.since ? null : bestSource(funnel);
   if (best) act(42, `Put more effort into “${best.source}”: ${p0(best.rate)} of its visitors sign up, against ${p0(best.rest)} from everywhere else.`, "funnel");
   if (dropoff) act(35, `Work on “${dropoff.fromLabel}” to “${dropoff.toLabel}”: in 28 days ${n0(dropoff.fromUsers)} people did the first ${target.from === "auth" ? `and there were ${n0(dropoff.toUsers)} new accounts` : `and ${n0(dropoff.toUsers)} did the second`}.`, "funnel");
@@ -912,7 +936,7 @@ export function buildBrief(input) {
   if (!change.weeks) Object.assign(publicChange, { normal: null, low: null, high: null, direction: silent ? "down" : "flat" });
   return {
     id, name: cleanLabel(name), status, headline, quality, likely, bots,
-    change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null, engaged, shortShare: short ? short.share : null },
+    change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null, engaged, shortShare: short ? short.share : null, timeFell: hidden, flatTime: hollow || held },
     driver: driver && { dimension: driver.dimension, label: driver.label, current: driver.current, normal: driver.normal, share: driver.share },
     funnel, dropoff, action, checks,
     evidence: { days: days.map(({ date, visits }) => ({ date, visits: unread && !visits ? null : visits })), ...evidence },
@@ -957,11 +981,15 @@ export function buildEstateBrief(briefs) {
   else if (!comparable.length && !moved.length) headline = "Not enough history yet to compare this week with a normal one.";
   else if (!moved.length) headline = `Nothing unusual this week across ${plural(comparable.length)}.`;
   else {
-    const up = moved.filter((b) => b.change.direction === "up").map((b) => (b.change.shortShare ? `${b.name} (mostly visits that last next to no time)` : b.name));
-    const down = moved.filter((b) => b.change.direction === "down").map((b) => (b.change.shortShare ? `${b.name} (mostly visits that last next to no time)` : b.name));
+    const names = (way) => moved.filter((b) => b.change.direction === way).map((b) =>
+      b.change.shortShare ? `${b.name} (mostly visits that last next to no time)`
+        : b.change.flatTime ? `${b.name} (but not the time spent on the site)` : b.name);
+    const up = names("up"), down = names("down");
     headline = [down.length && `${down.join(", ")} ${down.length > 1 ? "are" : "is"} down`, up.length && `${up.join(", ")} ${up.length > 1 ? "are" : "is"} up`]
       .filter(Boolean).join("; ") + " against a normal week.";
   }
+  const less = briefs.filter((b) => b.change.timeFell).map((b) => b.name);
+  if (less.length) headline = `${moved.length ? headline : `The number of visits is not unusual on ${plural(comparable.length)}.`} Total time spent on the site fell a lot on ${less.join(", ")}.`;
   if (unread) headline += ` Google Analytics held back visit numbers for ${plural(unread)}, so the totals are minimums.`;
   const top = ranked[0] || null;
   return {

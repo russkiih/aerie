@@ -13,7 +13,7 @@ const daily = (f: (ago: number) => number, engaged = 0.5) => ({
   metadata: { timeZone: "UTC" },
   rows: Array.from({ length: 35 }, (_, i) => 35 - i)
     .filter((ago) => f(ago) > 0)
-    .map((ago) => row([key(ago)], [f(ago), Math.round(f(ago) * engaged)])),
+    .map((ago) => row([key(ago)], [f(ago), Math.round(f(ago) * engaged), Math.round(f(ago) * 40)])),
 });
 // [label, this week, a normal week, engaged share this week]
 type Seg = [string, number, number, number?];
@@ -610,8 +610,8 @@ test("a rise without more time on the site is not celebrated", () => {
   // People fell by more than half while machines from the same place joined.
   const days = { rows: Array.from({ length: 36 }, (_, i) => i + 1).map((a) => row([key(a)], [a <= 7 ? 120 : 80, 60, a <= 7 ? 1500 : 3600])) };
   const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[days, {}, {}, {}, {}], [{}, {}, {}, {}, {}]] });
-  assert.match(b.headline, /^Visits are up 50%.*but the total time spent on the site fell\.$/);
-  assert.match(b.action.text, /^Do not act on this rise yet: total time on the site was 3 hours, against 7 hours/);
+  assert.match(b.headline, /^Visits are up 50%.*Total time spent on the site fell by 58%\.$/);
+  assert.match(b.action.text, /^Open the site now and go through it once: total time on it was 2.9 hours, against 7 hours/);
 });
 
 test("no visits all week is always said, however long it lasts or how new the site is", () => {
@@ -649,6 +649,49 @@ test("a normal number of visits with far less time on the site says so", () => {
   const days = { rows: Array.from({ length: 35 }, (_, i) => i + 1).map((a) => row([key(a)], [80, 40, a <= 7 ? 1500 : 3600])) };
   const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[days, {}, {}, {}, {}], [{ rows: [row(["cur"], [90])] }, {}, {}, {}, {}]] });
   assert.equal(b.status, "steady");
-  assert.match(b.headline, /^A normal week.*but the total time spent on the site fell by 58%/);
-  assert.doesNotMatch(b.action.text, /Nothing needs fixing/);
+  assert.match(b.headline, /^A normal week.*Total time spent on the site fell by 58%/);
+  assert.match(b.action.text, /^Open the site now/);
+  assert.match(buildEstateBrief([b]).headline, /total time spent on the site fell a lot on D/);
+});
+
+const timed = (days: (a: number) => [number, number], x?: object[]) => {
+  const rows = Array.from({ length: 35 }, (_, i) => i + 1).map((a) => row([key(a)], [days(a)[0], days(a)[0] / 2, days(a)[1]]));
+  return buildBrief({ id: "d", name: "D", now: NOW, reports: [[{ rows }, {}, {}, {}, {}], [{}, {}, {}, {}, {}], ...(x ? [x as any] : [])] });
+};
+
+test("a viral post read quickly is a real rise", () => {
+  const b = timed((a) => (a <= 7 ? [800, 13000] : [80, 4000]));
+  assert.doesNotMatch(b.headline + b.action.text, /total time|Do not act/);
+  assert.match(timed((a) => (a <= 7 ? [160, 4100] : [80, 4000])).headline, /did not grow with it/);
+});
+
+test("time that was only measured from this week on is not compared", () => {
+  for (const since of [5, 9]) {
+    const b = timed((a) => [a <= 7 ? 40 : 100, a <= since ? 2000 : 0]);
+    assert.equal(b.status, "change");
+    assert.doesNotMatch(JSON.stringify([b.headline, b.quality, b.action.text]), /time/);
+  }
+});
+
+test("a collapse behind a rise of very short visits is the news", () => {
+  const x = extra([["google", "Rome", 2000, 2000, 0.6, 60, 0, 0], ["(direct)", "Farville", 1000, 0, 0, 1, 0, 0]]);
+  x[1] = { rows: [row(["google", "Rome", "cur"], [70, 40, 4200]), row(["(direct)", "Farville", "cur"], [1000, 0, 500]), ...["week1", "week2", "week3", "week4"].map((w) => row(["google", "Rome", w], [600, 300, 36000]))] };
+  const rows = Array.from({ length: 35 }, (_, i) => i + 1).map((a) => row([key(a)], a <= 7 ? [153, 10, 670] : [86, 43, 5140]));
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[{ rows }, {}, {}, {}, {}], [{ rows: [row(["cur"], [3000])] }, {}, {}, {}, {}], x] });
+  assert.match(b.headline, /most of the rise is visits that last next to no time\. Total time spent on the site fell by 87%\.$/);
+  assert.match(b.action.text, /^Open the site now/);
+  assert.match(buildEstateBrief([b]).headline, /fell a lot on D/);
+});
+
+test("visits that leave without taking any time with them may be nothing to fix", () => {
+  const b = timed((a) => (a <= 7 ? [40, 3900] : [110, 4000]));
+  assert.match(b.headline, /^Visits are down.*Total time spent on the site held up/);
+  assert.match(b.action.text, /may be nothing to fix/);
+});
+
+test("a rise while time stopped being measured is not called hollow", () => {
+  const b = timed((a) => [a <= 7 ? 300 : 100, a <= 5 ? 0 : 4000]);
+  assert.match(b.headline, /^Visits are up/);
+  assert.doesNotMatch(b.headline + b.action.text, /time|[Dd]o not act/);
+  assert.match(b.checks.join(" "), /no time on the site was recorded/);
 });
