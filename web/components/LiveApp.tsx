@@ -10,6 +10,7 @@ import {
   getStoredToken,
   clearToken,
   getSignedInUser,
+  signInId,
   type UserInfo,
 } from "@/lib/oauth";
 import {
@@ -331,16 +332,15 @@ function UpgradeModal({
   error,
 }: {
   onClose: () => void;
-  onCheckout: (plan: Plan) => Promise<void>;
+  onCheckout: (plan: Plan) => Promise<boolean>;
   error?: string;
 }) {
   const [busy, setBusy] = useState<Plan | null>(null);
   // Hand the buttons back after a failure, so the user can try again. After a
-  // success the page is already on its way to Stripe.
+  // success they stay off: Stripe's page can take a while to open.
   const go = async (plan: Plan) => {
     setBusy(plan);
-    await onCheckout(plan);
-    setBusy(null);
+    if (!(await onCheckout(plan))) setBusy(null);
   };
   useModalBehaviour(onClose);
   return (
@@ -543,71 +543,65 @@ export default function LiveApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
 
-  // Entitlement follows the signed-in identity, so it is re-checked whenever
-  // that changes — including the return trip from Stripe Checkout, which lands
-  // back here with a fresh page load. Self-hosted builds short-circuit to
-  // "pro" inside fetchTier without a network call. Until the server answers,
-  // the last confirmed plan stays on screen.
+  // Who is signed in and what their plan is. This is the only place that
+  // settles either: on every connect and Refresh (so also on the way back from
+  // Stripe Checkout) and on "Confirm with Google". Only the newest run may
+  // write, and it always ends in a plan or in "unknown", never in "checking".
+  // Self-hosted builds short-circuit to "pro" inside fetchTier without a
+  // network call.
   const email = user?.email;
-  // Only the newest check may write, and only for the account it was for.
-  const planRun = useRef(0);
-  // A click is being answered: don't let an automatic check replace it.
-  const planClick = useRef(false);
-  async function checkPlan(who: string, interactive: boolean) {
-    const run = ++planRun.current;
+  const accountRun = useRef(0);
+  const settling = useRef(false);
+  async function settleAccount(t: string, known: UserInfo | null, interactive: boolean) {
+    const run = ++accountRun.current;
+    const live = () => run === accountRun.current;
+    settling.current = true;
     setPlan("checking");
-    const t = await fetchTier(who, interactive);
-    if (run !== planRun.current) return;
-    if (t) setTier(t);
-    setPlan(t ? "ok" : "unknown");
-  }
-  useEffect(() => {
-    if (!token || !email) {
-      planRun.current++;
-      setTier(initialTier());
-      setPlan(!IS_CLOUD || !token ? "ok" : "checking");
-      return;
+    const who = known || (await getSignedInUser(t));
+    if (!live()) return;
+    let found: Tier | null = null;
+    if (who?.email) {
+      if (!known) {
+        setUser(who);
+        // The last confirmed plan stays on screen until the server answers.
+        setTier((IS_CLOUD && lastKnownTier(who.email)) || initialTier());
+      }
+      found = await fetchTier(who.email, interactive);
+      if (!live()) return;
+      if (found) setTier(found);
     }
-    setTier((IS_CLOUD && lastKnownTier(email)) || initialTier());
-    if (!planClick.current) checkPlan(email, false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, email]);
-
-  // Who is signed in, asking Google again if it did not say before.
-  async function whoIsIt(): Promise<string | undefined> {
-    if (email || !token) return email;
-    const run = runRef.current;
-    return (await loadUser(token, true, () => run === runRef.current))?.email;
+    settling.current = false;
+    setPlan(found ? "ok" : "unknown");
+  }
+  // Nobody, or possibly somebody else: nothing about the last person stays.
+  function forgetAccount() {
+    accountRun.current++;
+    settling.current = false;
+    setUser(null);
+    setTier(initialTier());
+    setPlan("ok");
   }
 
-  async function confirmPlan() {
-    planClick.current = true;
-    setPlan("checking");
-    try {
-      const who = await whoIsIt();
-      if (who) await checkPlan(who, true);
-      else setPlan("unknown");
-    } finally {
-      planClick.current = false;
-    }
-  }
-
-  async function beginCheckout(plan: Plan) {
+  // true = on the way to Stripe.
+  async function beginCheckout(plan: Plan): Promise<boolean> {
     setUpgradeError("");
     // A missing token used to return silently, which looked identical to a
     // hung request. Say so instead — it is a real, recoverable state (the
     // cached token expires after an hour).
     if (!token) {
       setUpgradeError("Session expired — reconnect your Google account first.");
-      return;
+      return false;
     }
-    const run = runRef.current;
+    const started = signInId();
     try {
-      const who = await whoIsIt();
-      if (!who) throw new Error("Google didn't say who is signed in. Check your connection and try again.");
-      await startCheckout(who, plan);
+      const who = user || (await getSignedInUser(token));
+      if (signInId() !== started) return false;
+      if (!who?.email) throw new Error("Google didn't say who is signed in. Check your connection and try again.");
+      setUser(who);
+      return await startCheckout(who.email, plan);
     } catch (e: any) {
-      if (run === runRef.current) setUpgradeError(String((e && e.message) || e));
+      if (signInId() === started) setUpgradeError(String((e && e.message) || e));
+      return false;
     }
   }
 
@@ -616,17 +610,6 @@ export default function LiveApp() {
     if (getStoredToken()) connect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Who is signed in. If Google doesn't say, keep the name only for the same
-  // token: another token can be another person.
-  async function loadUser(t: string, sameToken: boolean, live: () => boolean) {
-    const u = await getSignedInUser(t);
-    if (!live()) return null;
-    if (u || !sameToken) setUser(u);
-    // Nobody to check the plan for, so it is unknown, not free.
-    if (!u && !(sameToken && email)) setPlan("unknown");
-    return u;
-  }
 
   // Each connect() run gets an id; a run that is no longer the latest (the
   // user hit Disconnect, or a second run started) must not write its results
@@ -638,7 +621,7 @@ export default function LiveApp() {
     runRef.current++;
     clearToken(token || undefined);
     setToken(null);
-    setUser(null);
+    forgetAccount();
     setProjects([]);
     setDiag([]);
     setSelected(null);
@@ -658,11 +641,15 @@ export default function LiveApp() {
       setDiag([]);
       resetLiveErrors();
       setPhase("loading");
-      const before = token;
       const next = await requestToken();
       if (!live()) return;
+      // Another token can be another person.
+      const same = next === token;
+      if (!same) forgetAccount();
       setToken(next);
-      loadUser(next, before === next, live);
+      // Don't replace a check that is still running for the same sign-in: it
+      // may be the answer to a click.
+      if (!same || !settling.current) settleAccount(next, same ? user : null, false);
       const raw = await fetchProjects(next);
       if (!live()) return;
       setProgress({ done: 0, total: raw.length });
@@ -973,7 +960,7 @@ export default function LiveApp() {
             >
               {pro ? "Couldn't confirm your plan" : "Already on Pro?"}
               <button
-                onClick={confirmPlan}
+                onClick={() => token && settleAccount(token, user, true)}
                 className={`min-h-[28px] font-semibold text-accent hover:underline [@media(pointer:coarse)]:min-h-[40px] ${focusRing}`}
               >
                 Confirm with Google
@@ -2724,8 +2711,8 @@ function Landing({
       <section className="mt-16 text-center sm:mt-24">
         <div className="inline-flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-1 text-[11px] font-medium text-muted">
           <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-          Open source · reads only, never writes · your data stays in your
-          browser
+          Open source · reads only, never writes · read straight from Google in
+          your browser
         </div>
         <h1 className="mx-auto mt-6 max-w-3xl text-4xl font-semibold tracking-[-.03em] text-ink sm:text-[52px] sm:leading-[1.08]">
           Stop checking Firebase one project at a time.

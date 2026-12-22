@@ -8,8 +8,9 @@ clicking through the Firebase console project by project.
 
 This repo contains the **live reader app**: a login-gated, per-user dashboard.
 A user clicks *Continue with Google*, grants Google Cloud scopes, and their
-entire Firebase estate is read **live in the browser** — no server, no stored
-tokens, nothing baked into the page. Aerie only ever issues read requests.
+entire Firebase estate is read **live in the browser**, straight from Google. The
+Google sign-in stays in that browser until it expires or the user disconnects;
+nothing is baked into the page. Aerie only ever issues read requests.
 Each person only ever sees their own account.
 
 **Cloud version (zero setup):** https://aerie-dashboard-app.web.app — free for
@@ -136,7 +137,9 @@ npm install && npm test`.
 ## Architecture
 
 - **Frontend:** Next.js (App Router) + Tailwind, exported as a fully static site
-  and deployed to Firebase Hosting (Spark/free tier — no backend).
+  and deployed to Firebase Hosting. Self-hosted builds need no backend; the cloud
+  version adds small Cloud Functions for the plan, checkout and the included AI
+  analyst (`functions/`).
 - **Auth + data:** the browser runs Google Identity Services for OAuth and calls
   Google's REST APIs directly with the user's token (`web/lib/oauth.ts`,
   `web/lib/live.ts`). No server of ours

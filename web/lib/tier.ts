@@ -15,7 +15,7 @@
 // enforcement would require the server to fetch your data, which is exactly
 // the architecture this project refuses.
 
-import { clearIdentity, identityToken, UNCONFIRMED } from "./oauth";
+import { clearIdentity, identityToken, signInId, UNCONFIRMED } from "./oauth";
 
 export const IS_CLOUD = process.env.NEXT_PUBLIC_AERIE_CLOUD === "1";
 
@@ -62,6 +62,7 @@ export async function fetchTier(
   interactive = false
 ): Promise<Tier | null> {
   if (!IS_CLOUD) return "pro";
+  const started = signInId();
   const token = await identityToken(email, interactive);
   if (!token || !email) return null;
   try {
@@ -71,9 +72,10 @@ export async function fetchTier(
       body: JSON.stringify({ googleToken: token }),
       signal: AbortSignal.timeout(10_000),
     });
+    const d = await r.json().catch(() => null);
+    if (signInId() !== started) return null;
     if (r.status === 401) clearIdentity();
     if (!r.ok) return null;
-    const d = await r.json();
     if (d?.tier !== "pro" && d?.tier !== "free") return null;
     try {
       localStorage.setItem(PLAN_KEY, JSON.stringify({ email: email.toLowerCase(), tier: d.tier, at: Date.now() }));
@@ -84,13 +86,15 @@ export async function fetchTier(
   }
 }
 
-// Hand off to Stripe Checkout. Resolves only on failure — on success the
-// browser has already navigated away.
+// Hand off to Stripe Checkout. true = the browser is on its way there; false =
+// the person signed out or switched accounts meanwhile, so nothing happened.
 export async function startCheckout(
   email: string | undefined,
   plan: Plan
-): Promise<never | void> {
+): Promise<boolean> {
+  const started = signInId();
   const token = await identityToken(email, true);
+  if (signInId() !== started) return false;
   if (!token) throw new Error(UNCONFIRMED);
   const r = await fetch(`${FN}/checkout`, {
     method: "POST",
@@ -98,6 +102,7 @@ export async function startCheckout(
     body: JSON.stringify({ googleToken: token, plan }),
   });
   const d = await r.json().catch(() => ({}));
+  if (signInId() !== started) return false;
   // Refused token (this endpoint answers 400 for it): ask for a new one next time.
   if (!r.ok && !d.code && /token|audience|email/i.test(String(d.error || ""))) clearIdentity();
   if (!d.url) {
@@ -112,4 +117,5 @@ export async function startCheckout(
     );
   }
   window.location.href = d.url;
+  return true;
 }

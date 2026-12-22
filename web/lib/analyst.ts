@@ -327,7 +327,7 @@ export async function runAnalystViaCloud(
     const raw = String(d.error || "");
     throw new Error(
       /token|audience|email/i.test(raw)
-        ? "Session expired — reconnect your Google account and try again."
+        ? "Google's confirmation had expired. Try again to confirm it."
         : res.status === 403
         ? "The included AI analyst is a Cloud Pro feature."
         : res.status === 413

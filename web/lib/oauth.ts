@@ -64,8 +64,10 @@ export function getStoredToken(key: string = KEY): string | null {
   return null;
 }
 
-// Goes up at every sign-out, so an answer that arrives after it is dropped.
+// Goes up at every sign-out and every new sign-in. Whatever was asked before
+// that is for someone else by now: its answer is dropped, not used or saved.
 let session = 0;
+export const signInId = () => session;
 
 export function clearToken(revokeToken?: string) {
   session++;
@@ -104,7 +106,7 @@ export async function getUserInfo(token: string): Promise<UserInfo | null> {
 // Whose token the cached one is, kept with it: after a reload Aerie then knows
 // who is signed in even when Google's user-info call fails.
 export async function getSignedInUser(token: string): Promise<UserInfo | null> {
-  const u = await getUserInfo(token);
+  const u = (await getUserInfo(token)) || (await getUserInfo(token));
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || "null");
     if (saved?.token === token) {
@@ -124,6 +126,7 @@ export async function requestToken(interactive = true): Promise<string> {
   const cached = getStoredToken();
   if (cached) return cached;
 
+  const started = session;
   await loadGis();
   return new Promise((resolve, reject) => {
     const client = window.google.accounts.oauth2.initTokenClient({
@@ -131,7 +134,10 @@ export async function requestToken(interactive = true): Promise<string> {
       scope: OAUTH_SCOPES,
       prompt: interactive ? "" : "none",
       callback: (resp: any) => {
-        if (resp?.access_token) {
+        if (session !== started) {
+          reject(new Error("Signed out"));
+        } else if (resp?.access_token) {
+          session++;
           store(resp.access_token, Number(resp.expires_in) || 3600);
           resolve(resp.access_token);
         } else {
@@ -188,6 +194,7 @@ export async function identityToken(
 ): Promise<string | null> {
   if (!GOOGLE_CLIENT_ID || !email) return null;
   try {
+    localStorage.removeItem(OLD_IDENTITY_KEY);
     const saved = JSON.parse(localStorage.getItem(IDENTITY_KEY) || "null");
     if (saved?.token && saved.exp > Date.now() && sameEmail(saved.email, email))
       return saved.token;
