@@ -913,9 +913,13 @@ export function buildBrief(input) {
   // More visitors alone make a rate fall. A step is only suspect when fewer
   // people did it, too.
   const broke = dropoff?.worse && dropoff.toUsers < target.previous * 0.85;
-  // A step that all but stopped needs no rate, so it also shows when hardly
-  // any visitors are left to work one out from.
-  const ended = funnel.steps.slice(1).find((x) => x.event && !x.since && x.previous >= 20 && x.users != null && x.users <= x.previous * 0.1);
+  // A step that stopped completely is named even when hardly any visitors are
+  // left who do not look automated. Only if, at the earlier rate over everyone,
+  // at least 3 people should have done it: after a launch fades, a small site
+  // can reach 0 with nothing broken.
+  const seen = funnel.steps[0];
+  const ended = funnel.steps.slice(1).find((x) => x.event && !x.since && x.previous >= 20 && x.users === 0 &&
+    seen.users != null && seen.previous > 0 && (x.previous * seen.users) / seen.previous >= 3);
   if (ended)
     act(81, `Check that the site still sends “${ended.event}”: ${n0(ended.previous)} people did it in the 28 days before, ${n0(ended.users)} now. If it does, go through that step yourself.`, "funnel");
   if (broke && target.event &&

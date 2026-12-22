@@ -779,7 +779,9 @@ test("signups that stopped are named even when only machines are left", () => {
   const brief = (now: number, before: number) => buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 28 ? 60 : 110)), {}, {}, {}, {}],
     [{ rows: [row(["cur"], [1700]), row(["base"], [3000])] }, { rows: [row(["sign_up", "cur"], [now]), row(["sign_up", "base"], [before])] }, {}, {}, {}],
     extra([["(direct)", "Farville", 1700, 1700, 0, 1, 0, 0], ["google", "Rome", 0, 1300, 0.6, 60, 0, 0]])] });
-  for (const now of [0, 5]) assert.match(brief(now, 120).action.text, new RegExp(`^Check that the site still sends “sign_up”: 120 people did it in the 28 days before, ${now} now`));
+  assert.match(brief(0, 120).action.text, /^Check that the site still sends “sign_up”: 120 people did it in the 28 days before, 0 now/);
+  // Some still arrive, so the event works.
+  assert.doesNotMatch(brief(5, 120).action.text, /still sends/);
   assert.equal(buildEstateBrief([brief(0, 120)]).top?.action.priority, 81);
   assert.doesNotMatch(brief(0, 8).action.text, /still sends/);
 });
@@ -788,4 +790,11 @@ test("a wide swing is compared with the weeks before, in finished words", () => 
   const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 7 || (a > 14 && a <= 21) ? 60 : 110)), {}, {}, {}, {}], [{ rows: [row(["cur"], [900])] }, {}, {}, {}, {}]] });
   assert.match(b.headline, /That is within the range of the last 4 weeks\.$/);
   assert.doesNotMatch(JSON.stringify([b, buildEstateBrief([b]), buildPrompt([b])]), /\$\{|undefined|NaN/);
+});
+
+test("a launch that faded is not called a broken signup", () => {
+  const brief = (now: number) => buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 28 ? 6 : 200)), {}, {}, {}, {}],
+    [{ rows: [row(["cur"], [100]), row(["base"], [5500])] }, { rows: [row(["sign_up", "cur"], [now]), row(["sign_up", "base"], [110])] }, {}, {}, {}],
+    extra([["google", "Rome", 100, 5500, 0.6, 60, 0, 0]])] });
+  for (const now of [0, 2, 3]) assert.doesNotMatch(brief(now).action.text, /still sends|yourself today/);
 });
