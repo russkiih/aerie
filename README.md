@@ -8,8 +8,9 @@ clicking through the Firebase console project by project.
 
 This repo contains the **live reader app**: a login-gated, per-user dashboard.
 A user clicks *Continue with Google*, grants Google Cloud scopes, and their
-entire Firebase estate is read **live in the browser** — no server, no stored
-tokens, nothing baked into the page. Aerie only ever issues read requests.
+entire Firebase estate is read **live in the browser**, straight from Google. The
+Google sign-in stays in that browser until it expires or the user disconnects;
+nothing is baked into the page. Aerie only ever issues read requests.
 Each person only ever sees their own account.
 
 **Cloud version (zero setup):** https://aerie-dashboard-app.web.app — free for
@@ -27,9 +28,10 @@ $19 month-to-month) unlocks unlimited projects and the hosted AI analyst.
   (Firestore `listCollectionIds` and Identity Toolkit `accounts:query` reject
   that one), so the grant permits writes even though Aerie only ever issues
   reads. The access token stays in the browser for the session, cached with
-  expiry so reloads don't re-prompt; it is never sent to Aerie's backend — the
-  cloud build mints a separate identity-only token (`openid email profile`) for
-  the billing endpoints.
+  expiry so reloads don't re-prompt; it is never sent to Aerie's backend. The
+  cloud build asks Google for a separate identity-only token (`openid email
+  profile`) for its plan, checkout and AI analyst endpoints, refuses it if it
+  carries anything more, and says so on screen when it cannot get one.
 - **Overview** — projects, total users, apps, Firestore documents, and GA4
   active users / events across the whole estate, plus an account-wide traffic
   chart (metric toggle: Active / New users / Events · range toggle: 7 / 28 / 90
@@ -135,10 +137,15 @@ npm install && npm test`.
 ## Architecture
 
 - **Frontend:** Next.js (App Router) + Tailwind, exported as a fully static site
-  and deployed to Firebase Hosting (Spark/free tier — no backend).
+  and deployed to Firebase Hosting. Self-hosted builds need no backend; the cloud
+  version adds small Cloud Functions for the plan, checkout and the included AI
+  analyst (`functions/`).
 - **Auth + data:** the browser runs Google Identity Services for OAuth and calls
   Google's REST APIs directly with the user's token (`web/lib/oauth.ts`,
-  `web/lib/live.ts`). No server holds tokens or data.
+  `web/lib/live.ts`). No server of ours
+  sees the Google token that can read your projects. The cloud build stores the
+  email, plan and AI analyses used, and passes a project summary to Gemini only
+  when its included analyst is run.
 - **CLI / MCP** (above) are an alternate, owner-side path that runs on your own
   computer: project setup through the Firebase CLI (`core/reader.mjs`), analytics
   straight from Google's APIs (`core/analytics.mjs`).

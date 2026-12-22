@@ -9,7 +9,8 @@ import {
   isConfigured,
   getStoredToken,
   clearToken,
-  getUserInfo,
+  getSignedInUser,
+  signInId,
   type UserInfo,
 } from "@/lib/oauth";
 import {
@@ -74,6 +75,7 @@ import {
   FREE_RANGE,
   initialTier,
   fetchTier,
+  lastKnownTier,
   startCheckout,
   type Tier,
   type Plan,
@@ -330,19 +332,15 @@ function UpgradeModal({
   error,
 }: {
   onClose: () => void;
-  onCheckout: (plan: Plan) => void;
+  onCheckout: (plan: Plan) => Promise<boolean>;
   error?: string;
 }) {
   const [busy, setBusy] = useState<Plan | null>(null);
-  // Checkout only ever resolves by navigating away, so the only way back into
-  // this component is a failure. Without this the button would sit on
-  // "Opening checkout…" forever and the user could never retry.
-  useEffect(() => {
-    if (error) setBusy(null);
-  }, [error]);
-  const go = (plan: Plan) => {
+  // Hand the buttons back after a failure, so the user can try again. After a
+  // success they stay off: Stripe's page can take a while to open.
+  const go = async (plan: Plan) => {
     setBusy(plan);
-    onCheckout(plan);
+    if (!(await onCheckout(plan))) setBusy(null);
   };
   useModalBehaviour(onClose);
   return (
@@ -459,6 +457,7 @@ export default function LiveApp() {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [retrying, setRetrying] = useState<Set<string>>(new Set());
   const [tier, setTier] = useState<Tier>(initialTier());
+  const [plan, setPlan] = useState<"ok" | "checking" | "unknown">("ok");
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [upgradeError, setUpgradeError] = useState("");
   const [userDeltas, setUserDeltas] = useState<Record<string, number>>({});
@@ -544,37 +543,65 @@ export default function LiveApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
 
-  // Entitlement follows the signed-in identity, so it is re-checked whenever
-  // the token changes — including the return trip from Stripe Checkout, which
-  // lands back here with a fresh page load. Self-hosted builds short-circuit
-  // to "pro" inside fetchTier without a network call.
-  useEffect(() => {
-    if (!token) {
-      setTier(initialTier());
-      return;
+  // Who is signed in and what their plan is. This is the only place that
+  // settles either: on every connect and Refresh (so also on the way back from
+  // Stripe Checkout) and on "Confirm with Google". Only the newest run may
+  // write, and it always ends in a plan or in "unknown", never in "checking".
+  // Self-hosted builds short-circuit to "pro" inside fetchTier without a
+  // network call.
+  const email = user?.email;
+  const accountRun = useRef(0);
+  const settling = useRef(false);
+  async function settleAccount(t: string, known: UserInfo | null, interactive: boolean) {
+    const run = ++accountRun.current;
+    const live = () => run === accountRun.current;
+    settling.current = true;
+    setPlan("checking");
+    const who = known || (await getSignedInUser(t));
+    if (!live()) return;
+    let found: Tier | null = null;
+    if (who?.email) {
+      if (!known) {
+        setUser(who);
+        // The last confirmed plan stays on screen until the server answers.
+        setTier((IS_CLOUD && lastKnownTier(who.email)) || initialTier());
+      }
+      found = await fetchTier(who.email, interactive);
+      if (!live()) return;
+      if (found) setTier(found);
     }
-    let alive = true;
-    fetchTier(token).then((t) => {
-      if (alive) setTier(t);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [token]);
+    settling.current = false;
+    setPlan(found ? "ok" : "unknown");
+  }
+  // Nobody, or possibly somebody else: nothing about the last person stays.
+  function forgetAccount() {
+    accountRun.current++;
+    settling.current = false;
+    setUser(null);
+    setTier(initialTier());
+    setPlan("ok");
+  }
 
-  async function beginCheckout(plan: Plan) {
+  // true = on the way to Stripe.
+  async function beginCheckout(plan: Plan): Promise<boolean> {
     setUpgradeError("");
     // A missing token used to return silently, which looked identical to a
     // hung request. Say so instead — it is a real, recoverable state (the
     // cached token expires after an hour).
     if (!token) {
       setUpgradeError("Session expired — reconnect your Google account first.");
-      return;
+      return false;
     }
+    const started = signInId();
     try {
-      await startCheckout(token, plan);
+      const who = user || (await getSignedInUser(token));
+      if (signInId() !== started) return false;
+      if (!who?.email) throw new Error("Google didn't say who is signed in. Check your connection and try again.");
+      setUser(who);
+      return await startCheckout(who.email, plan);
     } catch (e: any) {
-      setUpgradeError(String((e && e.message) || e));
+      if (signInId() === started) setUpgradeError(String((e && e.message) || e));
+      return false;
     }
   }
 
@@ -594,7 +621,7 @@ export default function LiveApp() {
     runRef.current++;
     clearToken(token || undefined);
     setToken(null);
-    setUser(null);
+    forgetAccount();
     setProjects([]);
     setDiag([]);
     setSelected(null);
@@ -614,21 +641,22 @@ export default function LiveApp() {
       setDiag([]);
       resetLiveErrors();
       setPhase("loading");
-      const token = await requestToken();
+      const next = await requestToken();
       if (!live()) return;
-      setToken(token);
-      getUserInfo(token)
-        .then((u) => {
-          if (live()) setUser(u);
-        })
-        .catch(() => {});
-      const raw = await fetchProjects(token);
+      // Another token can be another person.
+      const same = next === token;
+      if (!same) forgetAccount();
+      setToken(next);
+      // Don't replace a check that is still running for the same sign-in: it
+      // may be the answer to a click.
+      if (!same || !settling.current) settleAccount(next, same ? user : null, false);
+      const raw = await fetchProjects(next);
       if (!live()) return;
       setProgress({ done: 0, total: raw.length });
       const loaded: LiveProject[] = [];
       await Promise.all(
         raw.map(async (p) => {
-          const lp = await loadProject(token, p);
+          const lp = await loadProject(next, p);
           if (!live()) return;
           loaded.push(lp);
           setProgress((s) => ({ ...s, done: s.done + 1 }));
@@ -917,8 +945,27 @@ export default function LiveApp() {
               onClick={() => setShowUpgrade(true)}
               className="rounded-[10px] border border-accent/40 bg-accent/10 px-[13px] py-2 text-xs font-semibold text-accent transition-colors hover:bg-accent/20"
             >
-              Free plan · Upgrade
+              {plan === "ok" ? "Free plan · Upgrade" : "Upgrade"}
             </button>
+          )}
+          {IS_CLOUD && plan === "checking" && !pro && (
+            <span role="status" className="px-1 text-xs text-faint">
+              Checking your plan…
+            </span>
+          )}
+          {IS_CLOUD && plan === "unknown" && (
+            <span
+              role="status"
+              className="flex max-w-full flex-wrap items-center gap-x-2 rounded-[10px] border border-line3 px-[13px] py-1 text-xs text-muted"
+            >
+              {pro ? "Couldn't confirm your plan" : "Already on Pro?"}
+              <button
+                onClick={() => token && settleAccount(token, user, true)}
+                className={`min-h-[28px] font-semibold text-accent hover:underline [@media(pointer:coarse)]:min-h-[40px] ${focusRing}`}
+              >
+                Confirm with Google
+              </button>
+            </span>
           )}
           <ExportMenu projects={activeProjects} />
           <button
@@ -1320,6 +1367,7 @@ export default function LiveApp() {
           key={sel.id}
           project={sel}
           token={token}
+          email={email}
           onClose={() => setSelected(null)}
           pro={pro}
           onUpgrade={() => setShowUpgrade(true)}
@@ -1854,6 +1902,7 @@ function AnalystKeyInput({
 function DetailModal({
   project,
   token,
+  email,
   onClose,
   pro = true,
   onUpgrade,
@@ -1861,6 +1910,8 @@ function DetailModal({
 }: {
   project: LiveProject;
   token: string | null;
+  /** Whose plan pays for the included analyst. */
+  email?: string;
   onClose: () => void;
   pro?: boolean;
   onUpgrade?: () => void;
@@ -1943,7 +1994,7 @@ function DetailModal({
         await runAnalyst(aiKey, payload, (d) => setAiText((s) => s + d));
       } else {
         // Cloud Pro included analyst, on our key.
-        await runAnalystViaCloud(token!, payload, (d) =>
+        await runAnalystViaCloud(email, payload, (d) =>
           setAiText((s) => s + d)
         );
       }
@@ -2660,8 +2711,8 @@ function Landing({
       <section className="mt-16 text-center sm:mt-24">
         <div className="inline-flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-1 text-[11px] font-medium text-muted">
           <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-          Open source · reads only, never writes · your data stays in your
-          browser
+          Open source · reads only, never writes · read straight from Google in
+          your browser
         </div>
         <h1 className="mx-auto mt-6 max-w-3xl text-4xl font-semibold tracking-[-.03em] text-ink sm:text-[52px] sm:leading-[1.08]">
           Stop checking Firebase one project at a time.
@@ -2870,10 +2921,14 @@ function Landing({
             </li>
             <li>
               <span className="font-semibold text-ink">
-                Your data never reaches our servers.
+                Your Firebase data goes straight to your browser.
               </span>{" "}
-              Your browser talks straight to Google&apos;s APIs and renders the
-              result. There&apos;s no backend in that path at all.
+              It talks to Google&apos;s APIs itself, with no server of ours in
+              between. The Google token that can read your projects
+              never goes to our servers. One exception for your numbers: when you press “Analyze
+              this project” with the included AI analyst, that project&apos;s
+              summary passes through our server to Google&apos;s Gemini AI.
+              We do not store it.
             </li>
             <li>
               <span className="font-semibold text-ink">
@@ -2883,9 +2938,10 @@ function Landing({
               check your subscription, and useless for anything else.
             </li>
             <li>
-              <span className="font-semibold text-ink">We store one thing:</span>{" "}
-              your email address and which plan you&apos;re on. That&apos;s the
-              entire database.
+              <span className="font-semibold text-ink">What we store:</span>{" "}
+              your email address, your plan (its status, renewal date and
+              Stripe&apos;s reference numbers) and how many AI analyses you used
+              this month. That&apos;s the entire database.
             </li>
             <li>
               <span className="font-semibold text-ink">
@@ -2997,7 +3053,7 @@ function Landing({
             },
             {
               q: "What do you store?",
-              a: "Your email address and your subscription status. Nothing else. Your project data is read by your browser and never passes through our servers.",
+              a: "Your email address, your plan (its status, renewal date and Stripe's reference numbers) and how many AI analyses you used this month. Nothing else. Your browser reads your project data straight from Google. Only when you run the included AI analyst does that project's summary pass through our server to Google's Gemini AI. We do not store it.",
             },
             {
               q: "Why $9 when I could self-host for free?",
