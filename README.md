@@ -107,16 +107,27 @@ node cli/aerie.mjs snapshot --out x.json
 
 ## MCP server
 
-An MCP server exposes the reader as tools so agents (Claude, etc.) can query
-your Firebase estate. Read-only. Register it with Claude Code:
+A small MCP server lets Claude answer questions about your projects and your
+visitors. It runs on your own computer, signs in to Google as you, and only
+reads. Aerie's servers never see your Google sign-in or your numbers; the
+answers do go into your Claude chat.
 
-```bash
-cd mcp && npm install
-claude mcp add aerie -- node "$(pwd)/server.mjs"
-```
+**Setup, step by step: [docs/connect-claude.md](docs/connect-claude.md)** (Claude
+Desktop and Claude Code). It does not work in the Claude phone app; there, use
+the "Ask Claude" copy button in Aerie.
 
-Tools: `aerie_overview`, `aerie_list_projects`, `aerie_get_project`,
-`aerie_list_apps`.
+| Tool | What it answers |
+| --- | --- |
+| `aerie_brief` | What changed this week and what to do, for one project or all |
+| `aerie_compare` | Users, new users, sessions, views and events: last N days against the N before |
+| `aerie_funnel` | Visited, signed up, activated, paid, by source (28 days) |
+| `aerie_top` | Top sources, pages, countries, devices or events |
+| `aerie_recent_events` | Event names and counts from the last 30 minutes |
+| `aerie_overview`, `aerie_list_projects`, `aerie_get_project`, `aerie_list_apps` | Project setup: apps, hosting, Firestore (these four need the Firebase CLI) |
+
+Every tool takes a Firebase project id, and only projects your own Google
+identity can see. Emails and long ids in page paths are masked. Tests: `cd mcp &&
+npm install && npm test`.
 
 ## Architecture
 
@@ -125,8 +136,9 @@ Tools: `aerie_overview`, `aerie_list_projects`, `aerie_get_project`,
 - **Auth + data:** the browser runs Google Identity Services for OAuth and calls
   Google's REST APIs directly with the user's token (`web/lib/oauth.ts`,
   `web/lib/live.ts`). No server holds tokens or data.
-- **CLI / MCP** (below) are an alternate, owner-side path over the same estate,
-  authenticating via the Firebase CLI (`core/reader.mjs`).
+- **CLI / MCP** (above) are an alternate, owner-side path that runs on your own
+  computer: project setup through the Firebase CLI (`core/reader.mjs`), analytics
+  straight from Google's APIs (`core/analytics.mjs`).
 
 ## Run / deploy
 

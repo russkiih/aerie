@@ -5,11 +5,18 @@
 import { execFileSync } from "node:child_process";
 
 function fb(args) {
-  const out = execFileSync("firebase", [...args, "--json"], {
-    encoding: "utf8",
-    maxBuffer: 32 * 1024 * 1024,
-    env: process.env,
-  });
+  let out;
+  try {
+    out = execFileSync("firebase", [...args, "--json"], {
+      encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024,
+      env: process.env,
+    });
+  } catch (e) {
+    if (e.code === "ENOENT")
+      throw new Error("This needs the Firebase CLI. Install it with `npm install -g firebase-tools`, then run `firebase login`.");
+    throw e;
+  }
   const start = out.indexOf("{");
   if (start === -1) throw new Error("no JSON in firebase output");
   return JSON.parse(out.slice(start));
