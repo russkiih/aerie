@@ -1076,6 +1076,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
   say(asked.length > 0 && asked.every((a) => a.granted === false && a.scope === "openid email profile" && a.hint === "russ@aerie.dev"), "asks Google for identity only, for this account");
   for (const w of [360, 390, 1440]) {
     await tp.setViewportSize({ width: w, height: 900 });
+    await tp.waitForTimeout(300); // charts re-measure after a resize
     say(await tp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `plan note: no sideways scroll at ${w}px`);
     if (w !== 360) await tp.screenshot({ path: `plan-note-${w}.png` });
   }

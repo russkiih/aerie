@@ -651,7 +651,7 @@ test("a normal number of visits with far less time on the site says so", () => {
   assert.equal(b.status, "steady");
   assert.match(b.headline, /^A normal week.*Total time spent on the site fell by 58%/);
   assert.match(b.action.text, /^Open the site now/);
-  assert.match(buildEstateBrief([b]).headline, /total time spent on the site fell a lot on D/);
+  assert.match(buildEstateBrief([b]).headline, /Total time spent on the site fell a lot on D/);
 });
 
 const timed = (days: (a: number) => [number, number], x?: object[]) => {
