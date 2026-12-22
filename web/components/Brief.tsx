@@ -122,8 +122,8 @@ function failReason(detail: string) {
 
 function Mark({ brief }: { brief: Brief }) {
   const up = brief.change.direction === "up";
-  // Far less time on the site behind a normal or higher number of visits.
-  const look = brief.change.timeFell || brief.change.engagedFell;
+  // Hardly any engaged visits behind a normal or higher number of visits.
+  const look = brief.change.engagedFell && !(brief.status === "change" && !up);
   const [text, cls] =
     look ? ["Look", "bg-[#e5534b]/15 text-[#f0716a]"]
     : brief.status === "change"

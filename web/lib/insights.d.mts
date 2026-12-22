@@ -39,7 +39,8 @@ export interface Funnel {
   automated: {
     users: number;
     of: number;
-    previous: number;
+    /** null = time was not measured then, so there is no telling. */
+    previous: number | null;
     groups: { source: string; city: string; visits: number; users: number; engagedRate: number; secondsPerVisit: number }[];
     /** The groups in words. null when there are none. */
     text: string | null;
@@ -91,9 +92,7 @@ export interface Brief {
     engaged: { current: number; normal: number | null } | null;
     /** Share of an unusual change made of visits that last next to no time. */
     shortShare: number | null;
-    /** Total time on the site fell far below normal while visits did not. */
-    timeFell: boolean;
-    /** Engaged visits all but stopped while visits did not (and time did not show it). */
+    /** Engaged visits all but stopped, while visits fell far less or not at all. */
     engagedFell: boolean;
   };
   driver: {
