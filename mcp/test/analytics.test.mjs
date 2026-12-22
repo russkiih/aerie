@@ -7,7 +7,7 @@ const TOKEN = "ya29.SECRET-TOKEN-VALUE";
 const kind = "analyticsData#runReport";
 const row = (d, m) => ({ dimensionValues: d.map((value) => ({ value })), metricValues: m.map((v) => ({ value: String(v) })) });
 const reply = (body, status = 200) => new Response(JSON.stringify(body), { status });
-const emptyBatch = (body) => ({ reports: body.requests.map(() => ({ kind })) });
+const emptyBatch = (body) => (body.requests ? { reports: body.requests.map(() => ({ kind })) } : { kind });
 
 function setup({ ga = (_, body) => reply(emptyBatch(body)), projects = ["demo-one"], details, getAuth, quotaProject } = {}) {
   const calls = [];
@@ -168,4 +168,102 @@ test("no more than six requests run at once", async () => {
   } });
   await Promise.all(Array.from({ length: 10 }, () => analytics.brief("demo-one")));
   assert.ok(peak > 1 && peak <= 6, `peak ${peak}`);
+});
+
+test("a long event name with digits is counted, not refused", async () => {
+  const name = "userCompletedSignupStep2OfCheckout";
+  const ga = (_, body) => {
+    const r = emptyBatch(body);
+    r.reports[0].rows = [row(["cur"], [100]), row(["base"], [90])];
+    r.reports[1].rows = [row([name, "cur"], [20]), row([name, "base"], [15])];
+    return reply(r);
+  };
+  const out = await setup({ ga }).analytics.funnel("demo-one", { signup: name });
+  assert.equal(out.steps[1].users, 20);
+});
+
+const key = (ago) => new Date(Date.parse("2026-06-15T12:00:00Z") - ago * 86_400_000).toISOString().slice(0, 10).replace(/-/g, "");
+test("the account total covers every project; like for like is separate", async () => {
+  const details = (url) => reply({ analyticsProperty: { id: url.includes("demo-new") ? "2" : "1" } });
+  const ga = (url, body) => {
+    const r = emptyBatch(body);
+    const days = url.includes("properties/2:") ? 7 : 35; // demo-new has no normal week yet
+    if (body.requests[0].dimensions) r.reports[0].rows = Array.from({ length: days }, (_, i) => row([key(i + 1)], [10, 5]));
+    return reply(r);
+  };
+  const out = await setup({ projects: ["demo-old", "demo-new"], details, ga }).analytics.estateBrief();
+  assert.equal(out.visitsThisWeek, 140);
+  const { note, ...pair } = out.likeForLike;
+  assert.deepEqual(pair, { projects: 1, visitsThisWeek: 70, visitsNormalWeek: 70 });
+});
+
+test("top reads every page before merging masked rows", async () => {
+  const ga = (total) => (_, body) => reply({ kind, rowCount: total, rows:
+    Array.from({ length: Math.max(0, Math.min(body.limit, total - body.offset)) }, (_, i) => row([`/u/p${body.offset + i}@example.com`], [1, 1])) });
+  const small = await setup({ ga: ga(3000) }).analytics.top("demo-one", "page", 7, 10);
+  assert.deepEqual(small.rows, [{ label: "/u/[email]", views: 3000, users: null }]);
+  const paged = setup({ ga: ga(25_000) });
+  const mid = await paged.analytics.top("demo-one", "page", 7, 10);
+  assert.equal(mid.rows[0].views, 25_000);
+  assert.equal(mid.complete, true);
+  assert.deepEqual(paged.gaCalls().map((c) => c.body.offset), [0, 10_000, 20_000]);
+  const big = await setup({ ga: ga(80_000) }).analytics.top("demo-one", "page", 7, 10);
+  assert.equal(big.complete, false);
+  assert.deepEqual(big.rows, [{ label: "/u/[email]", views: 50_000, users: null, atLeast: true }]);
+  assert.match(big.notes.join(" "), /minimum/);
+});
+
+test("brief and funnel pass on Google's notes and say when sources were cut", async () => {
+  const ga = (_, body) => {
+    const r = emptyBatch(body);
+    if (body.requests[0].dimensions) r.reports[1].metadata = { dataLossFromOtherRow: true };
+    else {
+      r.reports[1].metadata = { subjectToThresholding: true };
+      r.reports[2].rows = Array.from({ length: 12 }, (_, i) => row([`site${i}`], [20 - i]));
+    }
+    return reply(r);
+  };
+  const { analytics } = setup({ ga });
+  const brief = (await analytics.brief("demo-one")).notes.join(" ");
+  assert.match(brief, /protect visitors' privacy/);
+  assert.match(brief, /\(other\)/);
+  assert.match(brief, /8 largest sources are listed, out of 12/);
+  const funnel = await analytics.funnel("demo-one");
+  assert.equal(funnel.sources.length, 8);
+  assert.match(funnel.notes.join(" "), /protect visitors' privacy/);
+  assert.match(funnel.notes.join(" "), /8 largest sources are listed, out of 12/);
+  assert.match(JSON.stringify((await analytics.estateBrief()).projects[0].notes), /privacy/);
+  assert.doesNotMatch((await setup().analytics.funnel("demo-one")).notes.join(" "), /largest sources/);
+});
+
+test("every answer carries the untrusted-label note", async () => {
+  const { analytics: a } = setup();
+  for (const out of [await a.brief("demo-one"), await a.estateBrief(), await a.compare("demo-one", 7), await a.funnel("demo-one"), await a.top("demo-one", "page", 7, 5), await a.recentEvents("demo-one")])
+    assert.match(out.labelNote, /untrusted data.*best-effort/);
+});
+
+test("projects with unusual ids are read or reported, never dropped", async () => {
+  const { analytics, calls } = setup({ projects: ["example.com:my-app", "odd/../id"] });
+  assert.equal((await analytics.compare("example.com:my-app", 7)).project.id, "example.com:my-app");
+  const out = await analytics.estateBrief();
+  assert.deepEqual(out.projects.map((p) => p.id), ["example.com:my-app"]);
+  assert.deepEqual(out.failed.map((p) => p.id), ["odd/../id"]);
+  assert.ok(!calls.some((c) => c.url.includes("odd")));
+});
+
+test("a sign-in that changes mid-answer never mixes two accounts", async () => {
+  for (const switchAfter of [1, 2, 3]) { // the last one is after the final read
+    let n = 0;
+    const getAuth = async () => ({ token: TOKEN, identity: n++ < switchAfter ? "a" : "b" });
+    assert.equal((await failure(setup({ getAuth }).analytics.compare("demo-one", 7))).code, "SIGN_IN_CHANGED");
+  }
+});
+
+test("401, missing scope and forbidden drop the cached sign-in", async () => {
+  for (const [status, reason, resets] of [[401, "", 1], [403, "ACCESS_TOKEN_SCOPE_INSUFFICIENT", 1], [403, "", 1], [500, "", 0]]) {
+    let n = 0;
+    const getAuth = Object.assign(async () => ({ token: TOKEN }), { reset: () => n++ });
+    await failure(setup({ getAuth, ga: () => reply({ error: { details: [{ reason }] } }, status) }).analytics.compare("demo-one", 7));
+    assert.equal(n, resets, `${status} ${reason}`);
+  }
 });
