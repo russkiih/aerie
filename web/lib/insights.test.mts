@@ -866,3 +866,24 @@ test("an email signup or a booking is used under its own name, and only as a las
   assert.match(names(), /email_signup.*booking_confirmed/);
   assert.doesNotMatch(names({ signup: "sign_up", paid: "purchase" }), /email_signup|booking_confirmed/);
 });
+
+test("accounts that fell with the event confirm it, however many Analytics misses", () => {
+  const b = (ev: [number, number], acc: [number, number]) =>
+    withEvents([["sign_up", ...ev]], { authSignups: acc[0], authSignupsBefore: acc[1] });
+  // Analytics sees 60 to 80% of signups, always.
+  for (const [ev, acc] of [[[2, 16], [3, 20]], [[14, 70], [20, 100]], [[12, 60], [20, 100]]] as [[number, number], [number, number]][])
+    assert.match(b(ev, acc).action.text, /^(Go through|Check that the site still sends)/);
+  // Accounts held up: the event changed.
+  assert.match(b([20, 200], [18, 18]).action.text, /^Check whether the tracking/);
+  assert.match(b([14, 70], [98, 100]).action.text, /still sends|^Check whether the tracking/);
+});
+
+test("people who left an email are not said to sign up", () => {
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 40), {}, {}, {}, {}], [
+    { rows: [row(["cur"], [1000]), row(["base"], [1000])] },
+    { rows: [["email_signup", 100], ["activate", 60], ["booking_confirmed", 40]].flatMap(([e, n]) => [row([e as string, "cur"], [n as number]), row([e as string, "base"], [n as number])]) },
+    { rows: [row(["reddit.com"], [300]), row(["google"], [700])] },
+    { rows: [row(["reddit.com", "email_signup"], [70]), row(["google", "email_signup"], [30])] }, {}]] });
+  assert.match(b.action.text, /“reddit.com”.*of its visitors leave an email/);
+  assert.doesNotMatch(b.action.text, /sign/);
+});

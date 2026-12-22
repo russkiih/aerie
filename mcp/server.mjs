@@ -121,7 +121,7 @@ const events = z
       .object({ signup: day.optional(), activation: day.optional(), paid: day.optional() })
       .strict()
       .optional()
-      .describe("First day (YYYY-MM-DD) a step's numbers are right, if the user says it was counted wrongly before. Earlier days are then left out."),
+      .describe("First day (YYYY-MM-DD) a step's numbers are right, if the user says it was counted wrongly before. Earlier days are then left out. Not used in the all-projects answer, so ignore signup, activation or paid advice for such a project there."),
   })
   .strict()
   .optional();

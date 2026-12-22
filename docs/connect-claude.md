@@ -148,4 +148,6 @@ signup is `workspace_created` and paid is `payment_succeeded`". Use a real payme
 event for paid, never a trial. "Not tracked" never means zero.
 
 If a step was counted wrongly for a while, add: "signup is correct from
-2026-01-31". Days before that are then left out of rates and advice.
+2026-01-31". Days before that are then left out of rates and advice for that project. Claude
+needs the date each time, and it does not apply when you ask about all projects at
+once: there, that project's old numbers still count.
