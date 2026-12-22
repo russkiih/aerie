@@ -873,13 +873,13 @@ export function buildBrief(input) {
       ? Math.round(weekly(days.slice(-WEEK_DAYS * (change.weeks + 1), -WEEK_DAYS)) / change.weeks)
       : null,
   };
+  const gone = unread ? null : readEngaged(long);
   const quality = [];
   if (engaged && change.current)
-    quality.push(`${n0(engaged.current)} of this week's ${n0(change.current)} visit${change.current === 1 ? " was" : "s were"} engaged (stayed over 10 seconds, saw two pages or did something that counts)${engaged.normal == null ? "" : `, against ${n0(engaged.normal)} in a normal week`}.`);
+    quality.push(`${n0(engaged.current)} of this week's ${n0(change.current)} visit${change.current === 1 ? " was" : "s were"} engaged (stayed over 10 seconds, saw two pages or did something that counts)${gone ? `, against ${n0(gone.normal)} a week before they fell` : engaged.normal == null ? "" : `, against ${n0(engaged.normal)} in a normal week`}.`);
   if (time)
     quality.push(`Visitors spent ${duration(time.current)} on the site in total, against ${duration(time.normal)} in a normal week. Automated visits usually add almost nothing to this.`);
   // Hardly anyone engaged any more, which the number of visits can hide.
-  const gone = unread ? null : readEngaged(long);
   if (gone) headline = `${headline.replace(/^A normal week: ([\d,]+) visits, /, "$1 visits this week, ")} Engaged visits fell to ${n0(gone.current)}, from ${n0(gone.normal)} a week before that.`;
   const auto = funnel.automated;
   if (auto?.users)
@@ -925,7 +925,7 @@ export function buildBrief(input) {
   if (bots && driver) act(70, `Leave ${segment(driver)} out when you judge this week, and do not act on the rise until those visits show engagement.`, driver.dimension);
   // Mostly visits that lasted next to no time, and the rest reads as much as
   // ever: look before chasing it, and after anything that is clearly broken.
-  const slight = !!short && change.direction === "down" && !(time && time.current < time.normal * 0.8);
+  const slight = !!short && change.direction === "down" && !(time && time.current < time.normal * 0.6);
   if (slight) act(60, "Before chasing this drop, check below that signups and engaged visits are at their usual level: most of what went away lasted next to no time.", "visits");
   else if (change.unusual && change.direction === "down")
     act(85, driver
