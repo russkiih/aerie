@@ -634,3 +634,39 @@ test("people are always shown next to a total that automated visits dominate", (
   const b = weekly([["google", "Paris", 110, 60, 200, 60], ["(direct)", "Farville", 1400, 1, 1400, 1]], (a) => (a <= 7 ? 1510 / 7 : 1600 / 7), [["google", 110, 200], ["(direct)", 1400, 1400]]);
   assert.match(b.headline + b.quality.join(" "), /110 this week, against 200/);
 });
+
+test("one spike day in the past month does not hide an outage or a deep fall", () => {
+  for (const spike of [600, 4000]) {
+    const at = (level: number) => buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 7 ? level : 70 + (a % 3) * 5) + (a === 17 ? spike : 0)), {}, {}, {}, {}], [{}, {}, {}, {}, {}]] });
+    const dead = at(0);
+    assert.match(dead.headline, /^Visits stopped/);
+    assert.match(dead.action.text, /^Open the site now/);
+    assert.equal(at(12).status, "change", at(12).headline);
+    assert.equal(at(74).status, "steady");
+  }
+});
+
+test("a one-day burst of any size does not hide people leaving", () => {
+  for (const size of [100, 250, 350, 560, 700, 1050]) {
+    const x = extra([["google", "Madrid", 2450, 2800, 0.5, 60, 0, 0], ["(direct)", "Farville", size, 0, 0, 1, 0, 0]]);
+    x[1] = { rows: [...["cur", "week1", "week2", "week3", "week4"].map((r, w) => row(["google", "Madrid", r], [w ? 700 : 280, 0, 42000])), row(["(direct)", "Farville", "week2"], [size, 0, size])] };
+    const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 7 ? 40 : 100) + (a === 17 ? size : 0)), {}, {}, {}, {}], [{ rows: [row(["cur"], [3850]), row(["base"], [2800])] }, {}, {}, {}, {}], x] });
+    assert.equal(b.status, "change", `${size}: ${b.headline}`);
+  }
+});
+
+test("a burst from the source and city real people also use is not blamed on them", () => {
+  for (const [now, then] of [[450, 0], [0, 450]]) {
+    const b = weekly([["google", "London", 735, 45, 735, 45], ["(direct)", "Madrid", 315 + now * 7, (315 * 45) / (315 + now * 7), 315 + then * 7, (315 * 45) / (315 + then * 7)]],
+      (a) => 150 + (a <= 7 ? now : then), [["google", 735, 735], ["(direct)", 315 + now * 7, 315 + then * 7]]);
+    assert.doesNotMatch(b.headline, /do not look automated are (up|down)/);
+    assert.match(b.headline, /most of the (rise|drop) is visits that look automated/);
+    assert.match(b.quality.join(" "), /do not look automated: 1,05\d this week, against 1,05\d/);
+  }
+});
+
+test("a label full of expanding characters stays quick", () => {
+  const t = Date.now();
+  for (let i = 0; i < 300; i++) cleanLabel("\u33af".repeat(200));
+  assert.ok(Date.now() - t < 1500);
+});

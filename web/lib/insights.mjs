@@ -194,9 +194,21 @@ function looksLikeId(t) {
  * personal data and cap the length before a label is shown or sent on.
  */
 export function cleanLabel(raw) {
-  const s = String(raw ?? "")
-    .slice(0, 200)
+  // The same label comes back in many rows, and a hostile one is slow to clean.
+  const key = String(raw ?? "").slice(0, 200);
+  let label = cleaned.get(key);
+  if (label === undefined) {
+    if (cleaned.size >= 20000) cleaned.clear();
+    cleaned.set(key, (label = clean(key)));
+  }
+  return label;
+}
+const cleaned = new Map();
+
+function clean(text) {
+  const s = text
     .normalize("NFKC")
+    .slice(0, 200) // one character can become many
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
     // Invisible characters could hide text from the person reading.
     .replace(/[\p{Cf}\p{DI}]/gu, "")
@@ -312,6 +324,33 @@ const DIMENSIONS = [
 // Student's t, 95% both ways, by the number of earlier weeks (one less degree).
 const SWING_LIMIT = { 2: 12.71, 3: 4.3, 4: 3.18 };
 
+const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)] ?? 0;
+
+// Is this week clear of what `n` earlier weeks of days would allow?
+function compare(current, past, n) {
+  if (!past.length) return { z: 0, clear: false };
+  const weeks = Array.from({ length: n }, (_, w) => sum(past.slice(w * WEEK_DAYS, (w + 1) * WEEK_DAYS)));
+  const normal = sum(weeks) / n;
+  // How bumpy this project's own days are, compared with the same weekday in
+  // the other weeks. A site whose days swing a lot needs a bigger change
+  // before it counts as unusual.
+  let bumpy = 0;
+  for (let wd = 0; wd < WEEK_DAYS; wd++) {
+    const same = past.filter((_, i) => i % WEEK_DAYS === wd);
+    const mean = sum(same) / n;
+    bumpy += sum(same, (v) => (v - mean) ** 2) / (n - 1);
+  }
+  const z = (current - normal) / Math.sqrt(Math.max(1, normal, bumpy) * (1 + 1 / n));
+  // Whole weeks swing too (a launch, a holiday, a post that did well), which
+  // the days inside them do not show. Compared as ratios with the few earlier
+  // weeks there are, so that an ordinary week is called a change at most about
+  // 1 time in 20.
+  const logs = weeks.map((v) => Math.log(v + 0.5));
+  const mid = sum(logs) / n;
+  const swing = Math.sqrt((sum(logs, (v) => (v - mid) ** 2) / (n - 1)) * (1 + 1 / n));
+  return { z, clear: Math.abs(z) >= 3 && Math.abs(Math.log(current + 0.5) - mid) >= SWING_LIMIT[n] * swing };
+}
+
 function readChange(days) {
   const current = sum(days.slice(-WEEK_DAYS), (d) => d.visits);
   const weeks = [];
@@ -329,30 +368,19 @@ function readChange(days) {
   const high = n ? Math.max(...known) : 0;
   const enough = n >= 2;
   const big = current + normal >= MIN_VISITS;
-  // How bumpy this project's own days are, compared with the same weekday in
-  // the other weeks. A site whose days swing a lot needs a bigger change
-  // before it counts as unusual.
-  let bumpy = 0;
-  if (enough) {
-    const past = days.slice(-WEEK_DAYS * (n + 1), -WEEK_DAYS);
-    for (let wd = 0; wd < WEEK_DAYS; wd++) {
-      const same = past.filter((_, i) => i % WEEK_DAYS === wd).map((d) => d.visits);
-      const mean = sum(same) / n;
-      bumpy += sum(same, (v) => (v - mean) ** 2) / (n - 1);
-    }
+  const past = enough ? days.slice(-WEEK_DAYS * (n + 1), -WEEK_DAYS).map((d) => d.visits) : [];
+  let test = compare(current, past, n);
+  // One day that went viral makes every later week look low and the whole
+  // project look bumpy, which would hide a real fall. So a fall is also judged
+  // with such days cut down to size: that lowers the normal it has to beat.
+  if (current < normal) {
+    const calm = compare(current, past.map((v) => Math.min(v, 3 * middle(past) || v)), n);
+    if (calm.z < 0 && calm.clear && !test.clear) test = calm;
   }
-  const z = enough ? (current - normal) / Math.sqrt(Math.max(1, normal, bumpy) * (1 + 1 / n)) : 0;
   const p = pct(current, normal);
-  // Whole weeks swing too (a launch, a holiday, a post that did well), which
-  // the days inside them do not show. Compared as ratios with the few earlier
-  // weeks there are, so that an ordinary week is called a change at most about
-  // 1 time in 20. Visits stopping altogether needs no such proof.
-  const logs = known.map((v) => Math.log(v + 0.5));
-  const mid = sum(logs) / (n || 1);
-  const swing = enough ? Math.sqrt((sum(logs, (v) => (v - mid) ** 2) / (n - 1)) * (1 + 1 / n)) : 0;
-  const beyondSwings = current === 0 || Math.abs(Math.log(current + 0.5) - mid) >= SWING_LIMIT[n] * swing;
-  let unusual =
-    enough && big && Math.abs(z) >= 3 && beyondSwings && (current > high || current < low) && Math.abs(p ?? 100) >= 20;
+  // Nobody at all, where every week had visits, needs no such proof.
+  const stopped = current === 0 && low >= 5;
+  let unusual = enough && big && (stopped || test.clear) && (current > high || current < low) && Math.abs(p ?? 100) >= 20;
 
   // GA4 can take a day or two to finish counting yesterday. If a drop is only
   // yesterday being short, it is not news yet.
@@ -372,13 +400,14 @@ function readChange(days) {
     direction: current > normal ? "up" : current < normal ? "down" : "flat",
     enoughHistory: enough,
     enoughVisits: big,
-    score: Math.abs(z),
+    score: Math.max(Math.abs(test.z), stopped ? 3 : 0),
   };
 }
 
 // The same days with the automated visits taken out, given per week. Taking
 // away the same number each day keeps how much people's own days swing; a
-// percentage would flatten it. A burst on a few days comes off the tallest.
+// percentage would flatten it. In a week with a day that stands out, the tallest
+// days give first: that is what a burst of automated visits looks like.
 function withoutAutomated(days, automated) {
   const out = days.map((d) => ({ ...d }));
   for (let w = 0; w <= BASE_WEEKS; w++) {
@@ -388,7 +417,10 @@ function withoutAutomated(days, automated) {
     const gone = Math.min(total, automated(w ? `week${w}` : "cur"));
     if (!gone) continue;
     const over = (cut) => sum(part, (d) => Math.min(d.visits, cut)); // removed when each day gives up to `cut`
-    if (over(gone / part.length) >= gone * 0.9) {
+    const usual = middle(part.map((d) => d.visits));
+    const above = sum(part, (d) => Math.max(0, d.visits - usual));
+    const burst = above >= gone * 0.7 && part.some((d) => d.visits > 2 * usual);
+    if (!burst && over(gone / part.length) >= gone * 0.9) {
       const kept = total - over(gone / part.length);
       for (const d of part) d.visits = Math.max(0, d.visits - gone / part.length) * (kept ? (total - gone) / kept : 0);
       continue;
@@ -444,9 +476,10 @@ function placeRows(list, past) {
     if (!k) continue;
     const source = cleanLabel(dim(r, 0)), city = cleanLabel(dim(r, 1));
     const key = JSON.stringify([source, city]);
-    const row = out.get(key) || { source, city, cur: [0, 0, 0, 0], base: [0, 0, 0, 0], visits: {} };
+    const row = out.get(key) || { source, city, cur: [0, 0, 0, 0], base: [0, 0, 0, 0], ranges: {} };
     for (let i = 0; i < 4; i++) row[k][i] += val(r, i);
-    row.visits[range] = (row.visits[range] || 0) + val(r, 0);
+    const part = (row.ranges[range] ||= [0, 0, 0]);
+    for (let i = 0; i < 3; i++) part[i] += val(r, i);
     out.set(key, row);
   }
   return [...out.values()];
@@ -522,6 +555,22 @@ function readAutomated(report, events, totals, totalsKnown) {
   };
 }
 
+// How many visits of a flagged group are automated, per week: [visits, engaged].
+// People can share the source and city of a burst. If the group had a week of
+// ordinary reading, the time spent tells how many of the visits were theirs;
+// otherwise all of them count as automated.
+function automatedVisits(r) {
+  const read = Object.values(r.ranges).filter((v) => v[0] >= 10 && v[2] / v[0] >= 10);
+  const top = Math.max(0, ...read.map((v) => v[2] / v[0]));
+  const usual = read.filter((v) => v[2] / v[0] >= top / 2);
+  const each = (i) => sum(usual, (v) => v[i]) / sum(usual, (v) => v[0]);
+  return (range) => {
+    const [visits, engaged, seconds] = r.ranges[range] || [0, 0, 0];
+    const people = usual.length ? Math.min(visits, seconds / each(2)) : 0;
+    return [visits - people, usual.length ? Math.max(0, engaged - people * each(1)) : engaged];
+  };
+}
+
 // This week's visits that look automated, against a normal week, and how much
 // of an unusual change they make up.
 function readWeekly(first, second, change, month) {
@@ -532,16 +581,24 @@ function readWeekly(first, second, change, month) {
     Array.from({ length: change.weeks }, (_, i) => `week${i + 1}`));
   const weeks = change.weeks || 1;
   const now = flagAutomated(rows, "cur", month.keys, month.spared), before = flagAutomated(rows, "base", month.keys, month.spared);
-  const perWeek = (i) => sum(before, (r) => r.base[i]) / weeks;
-  const visits = sum(now, (r) => r.cur[0]), normal = perWeek(0);
-  const out = { known: now.length + before.length > 0, visits, normal, engaged: sum(now, (r) => r.cur[1]), normalEngaged: perWeek(1), share: 0, bySource: Object.create(null) };
-  for (const r of now) (out.bySource[r.source] ||= { cur: 0, base: 0 }).cur += r.cur[0];
-  for (const r of before) (out.bySource[r.source] ||= { cur: 0, base: 0 }).base += r.base[0];
-  out.inRange = (range) => sum(range === "cur" ? now : before, (r) => r.visits[range] || 0);
+  const past = Array.from({ length: weeks }, (_, i) => `week${i + 1}`);
+  // Per group: automated visits and engaged ones among them, this week and before.
+  const groups = [...new Set([...now, ...before])].map((r) => {
+    const of = automatedVisits(r);
+    const cur = now.includes(r) ? of("cur") : [0, 0];
+    const base = before.includes(r) ? past.map(of) : [];
+    return { source: r.source, city: r.city, cur, base, normal: [0, 1].map((i) => sum(base, (v) => v[i]) / weeks) };
+  });
+  const visits = sum(groups, (g) => g.cur[0]), normal = sum(groups, (g) => g.normal[0]);
+  const out = { known: groups.length > 0, visits, normal, engaged: sum(groups, (g) => g.cur[1]), normalEngaged: sum(groups, (g) => g.normal[1]), share: 0, bySource: Object.create(null) };
+  for (const g of groups) {
+    const s = (out.bySource[g.source] ||= { cur: 0, base: 0 });
+    s.cur += g.cur[0];
+    s.base += g.normal[0] * weeks;
+  }
+  out.inRange = (range) => sum(groups, (g) => (range === "cur" ? g.cur[0] : g.base[past.indexOf(range)]?.[0] || 0));
   if (change.unusual) out.share = Math.min(1, (visits - normal) / (change.current - change.normal));
-  const move = (r) => Math.abs((now.includes(r) ? r.cur[0] : 0) - (before.includes(r) ? r.base[0] / weeks : 0));
-  const all = [...new Set([...now, ...before])];
-  out.text = all.length ? mostly(all, move) : "";
+  out.text = groups.length ? mostly(groups, (g) => Math.abs(g.cur[0] - g.normal[0])) : "";
   return out;
 }
 
