@@ -437,7 +437,7 @@ export function ProjectBrief({
         <p className="mt-2 text-[15px] font-semibold leading-snug text-ink">
           {brief.headline}
         </p>
-        {brief.likely.map((line) => (
+        {[...brief.quality, ...brief.likely].map((line) => (
           <p
             key={line}
             className="mt-1.5 text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere]"
@@ -453,7 +453,9 @@ export function ProjectBrief({
                 {dropoff.fromLabel} to {dropoff.toLabel.toLowerCase()},{" "}
                 {brief.funnel.steps.some((s) => s.key === dropoff.to && s.from === "auth")
                   ? `${count(dropoff.toUsers)} new accounts against ${count(dropoff.fromUsers)} visitors`
-                  : `${count(dropoff.toUsers)} of ${count(dropoff.fromUsers)} people`}{" "}
+                  : `${count(dropoff.toUsers)} of ${count(dropoff.fromUsers)} people`}
+                {dropoff.allFrom > dropoff.fromUsers &&
+                  `, leaving out about ${count(dropoff.allFrom - dropoff.fromUsers)} who look automated`}{" "}
                 ({rate(dropoff.rate)}) in 28 days.
                 {dropoff.previousRate != null &&
                   ` It was ${rate(dropoff.previousRate)} in the 28 days before.`}
@@ -486,15 +488,20 @@ export function ProjectBrief({
                 used={action.evidence === "visits"}
                 rows={[
                   {
-                    label: "Total",
+                    label: brief.status === "unread" ? "Total (at least)" : "Total",
                     current: change.current,
                     normal: change.weeks ? change.normal : null,
                   },
+                  ...(change.engaged
+                    ? [{ label: "Engaged", ...change.engaged }]
+                    : []),
                 ]}
                 note={
                   change.weeks > 1
                     ? `Normal is the average of the ${change.weeks} weeks before, which ran from ${count(change.low ?? 0)} to ${count(change.high ?? 0)}.`
-                    : "Not enough earlier weeks to say what is normal."
+                    : brief.status === "unread"
+                      ? "Google Analytics held back some days, so this is a minimum."
+                      : "Not enough earlier weeks to say what is normal."
                 }
               />
             </div>
@@ -505,7 +512,13 @@ export function ProjectBrief({
                 title={title}
                 used={action.evidence === key}
                 rows={brief.evidence[key]}
-                tooMany={brief.tooMany.includes(key)}
+                empty={
+                  brief.tooMany.includes(key)
+                    ? "too many to compare exactly."
+                    : brief.heldBack.includes(key)
+                      ? "Google Analytics held these numbers back."
+                      : undefined
+                }
               />
             ))}
           </div>
@@ -539,7 +552,7 @@ function EvidenceTable({
   title,
   rows,
   used,
-  tooMany,
+  empty = "nothing recorded.",
   note,
 }: {
   id: string;
@@ -547,7 +560,8 @@ function EvidenceTable({
   rows: (Omit<EvidenceRow, "current"> & { current: number | null })[];
   /** This is the table the advice is based on. */
   used: boolean;
-  tooMany?: boolean;
+  /** What to say when there are no rows. */
+  empty?: string;
   note?: string;
 }) {
   return (
@@ -594,7 +608,7 @@ function EvidenceTable({
           </tbody>
         </table>
       ) : (
-        <p className="text-[12px] text-faint">{title}: {tooMany ? "too many to compare exactly." : "nothing recorded."}</p>
+        <p className="text-[12px] text-faint">{title}: {empty}</p>
       )}
       {note && <p className="mt-1.5 text-[11.5px] leading-snug text-faint">{note}</p>}
     </div>
@@ -603,10 +617,22 @@ function EvidenceTable({
 
 // ── funnel ──────────────────────────────────────────────────────────────────
 
+const shortDay = (d: string) =>
+  new Date(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}T00:00:00Z`)
+    .toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
 /** What share of the nearest tracked step before it reached this one. */
-function stepRate(steps: FunnelStep[], i: number): string {
+function stepRate({ steps, automated }: Funnel, i: number): string {
   const s = steps[i];
-  const before = steps.slice(0, i).filter((x) => x.users != null).pop();
+  if (s.key === "visit" && automated?.users)
+    return `about ${count(automated.users)} look automated`;
+  if (s.since) return `tracked since ${shortDay(s.since)}`;
+  // A step tracked for part of the window is no base for a rate, and visitors
+  // who look automated are left out.
+  const last = steps.slice(0, i).filter((x) => x.users != null && !x.since).pop();
+  const before = last && last.key === "visit"
+    ? { ...last, users: (last.users || 0) - (automated?.users || 0) }
+    : last;
   if (!before || s.users == null || before.users == null) return "";
   if (before.users < MIN_STEP) return "too few for a rate";
   // Not a strict sequence, so a later step can be bigger. No rate then.
@@ -661,7 +687,7 @@ function FunnelPanel({
                   <span className="text-faint">{s.from === "missing" ? "not tracked" : "unknown"}</span>
                 ) : (
                   <>
-                    <span className="text-[11.5px] text-faint">{stepRate(funnel.steps, i)}</span>
+                    <span className="text-[11.5px] text-faint">{stepRate(funnel, i)}</span>
                     <span className="ml-2.5 font-semibold tabular-nums text-ink">
                       {count(s.users)}
                     </span>
@@ -723,6 +749,11 @@ function FunnelPanel({
                     className="py-1.5 pr-1 text-left font-medium text-muted [overflow-wrap:anywhere]"
                   >
                     {r.source}
+                    {!!r.automated && (
+                      <span className="block text-[11px] font-normal text-faint">
+                        about {count(r.automated)} look automated
+                      </span>
+                    )}
                   </th>
                   <td className={num}>{cell(r.visit)}</td>
                   <td className={num}>{cell(r.signup)}</td>
@@ -739,7 +770,7 @@ function FunnelPanel({
           )}
         </div>
       )}
-      <EventNames projectId={projectId} email={email} />
+      <EventNames key={email} projectId={projectId} email={email} />
     </section>
   );
 }

@@ -63,7 +63,7 @@ const mets = dims;
 const bySessions = [{ metric: { metricName: "sessions" }, desc: true }];
 const byUsers = [{ metric: { metricName: "totalUsers" }, desc: true }];
 
-/** Two batchRunReports bodies (GA4 allows five reports per batch). */
+/** Three batchRunReports bodies (GA4 allows five reports per batch). */
 export function insightRequests(eventMap) {
   const funnelOnly = {
     filter: {
@@ -129,6 +129,33 @@ export function insightRequests(eventMap) {
         },
       ],
     },
+    // For telling visits that look automated from people, and for seeing when
+    // tracking of a step began.
+    {
+      requests: [
+        {
+          dateRanges: [FCUR, FPREV],
+          dimensions: dims("firstUserSource", "city"),
+          metrics: mets("sessions", "engagedSessions", "userEngagementDuration", "totalUsers"),
+          orderBys: bySessions,
+          limit: 10000,
+        },
+        {
+          dateRanges: [CUR, ...PAST],
+          dimensions: dims("sessionSource", "city"),
+          metrics: mets("sessions", "engagedSessions", "userEngagementDuration"),
+          orderBys: bySessions,
+          limit: 10000,
+        },
+        {
+          dateRanges: [FCUR],
+          dimensions: dims("eventName", "date"),
+          metrics: mets("eventCount"),
+          dimensionFilter: funnelOnly,
+          limit: 1000,
+        },
+      ],
+    },
   ];
 }
 
@@ -152,7 +179,7 @@ function looksLikeId(t) {
  */
 export function cleanLabel(raw) {
   const s = String(raw ?? "")
-    .slice(0, 400)
+    .slice(0, 200)
     .normalize("NFKC")
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
     // Invisible characters could hide text from the person reading.
@@ -337,6 +364,70 @@ function readDriver(rowsBy, change) {
   return best;
 }
 
+// ── visits that look automated ──────────────────────────────────────────────
+
+// A source and city together is as fine as this gets: enough to separate a
+// server farm from the people who also arrive without a source.
+function placeRows(report, past) {
+  const out = new Map();
+  for (const r of rowsOf(report)) {
+    const range = dim(r, 2);
+    const k = range === "cur" ? "cur" : past.includes(range) ? "base" : null;
+    if (!k) continue;
+    const source = cleanLabel(dim(r, 0)), city = cleanLabel(dim(r, 1));
+    const key = JSON.stringify([source, city]);
+    const row = out.get(key) || { source, city, cur: [0, 0, 0, 0], base: [0, 0, 0, 0] };
+    for (let i = 0; i < 4; i++) row[k][i] += val(r, i);
+    out.set(key, row);
+  }
+  return [...out.values()];
+}
+
+// Many visits, almost none engaged, gone within seconds, while the rest of the
+// site's visitors do engage. Without that contrast it could just as well be
+// broken tracking, so nothing is flagged. Counts: [visits, engaged, seconds, users].
+function flagAutomated(rows, k) {
+  const all = sum(rows, (r) => r[k][0]);
+  const odd = rows.filter(({ [k]: [visits, engaged, seconds] }) =>
+    visits >= 30 && visits >= all * 0.05 && engaged / visits < 0.1 && seconds / visits < 5);
+  const rest = rows.filter((r) => !odd.includes(r));
+  const restVisits = sum(rest, (r) => r[k][0]);
+  const contrast = restVisits >= 30 && sum(rest, (r) => r[k][1]) / restVisits >= 0.2;
+  return contrast ? odd : [];
+}
+
+const place = (g) => `${g.source === "(direct)" ? "no recorded source" : `source “${g.source}”`}, ${g.city === "(not set)" ? "unknown city" : g.city}`;
+
+// People in the last 28 days, and the 28 before, who look automated.
+function readAutomated(report, totals) {
+  if (!report || cutOff(report)) return null;
+  const rows = placeRows(report, ["base"]);
+  const now = flagAutomated(rows, "cur"), before = flagAutomated(rows, "base");
+  // One person can appear in two groups, so this is "about", never above the total.
+  const users = (list, k, total) => Math.min(Math.max(0, (total || 0) - 1), sum(list, (r) => r[k][3]));
+  const bySource = {};
+  for (const r of now) bySource[r.source] = (bySource[r.source] || 0) + r.cur[3];
+  return {
+    users: users(now, "cur", totals.cur), of: totals.cur, previous: users(before, "base", totals.base), bySource,
+    groups: now.sort((x, y) => y.cur[3] - x.cur[3]).slice(0, 5).map((r) => ({
+      source: r.source, city: r.city, visits: r.cur[0], users: r.cur[3],
+      engagedRate: r.cur[1] / r.cur[0], secondsPerVisit: Math.round(r.cur[2] / r.cur[0]),
+    })),
+  };
+}
+
+// How much of an unusual change is visits that look automated.
+function automatedShift(report, change, past) {
+  if (!report || !change.unusual || cutOff(report)) return null;
+  const rows = placeRows(report, past);
+  const odd = [...new Set([...flagAutomated(rows, "cur"), ...flagAutomated(rows, "base")])];
+  const cur = sum(odd, (r) => r.cur[0]), normal = sum(odd, (r) => r.base[0]) / change.weeks;
+  const share = (cur - normal) / (change.current - change.normal);
+  if (!odd.length || !(share >= 0.5)) return null;
+  const top = odd.sort((x, y) => Math.abs(y.cur[0] - y.base[0] / change.weeks) - Math.abs(x.cur[0] - x.base[0] / change.weeks))[0];
+  return { visits: cur, normal: Math.round(normal), share: Math.min(1, share), top: place(top) };
+}
+
 // ── funnel ──────────────────────────────────────────────────────────────────
 
 // The name with the most people NOW wins, so a renamed event does not look like
@@ -354,7 +445,7 @@ function pickEvents(rows, eventMap) {
   return { picked, comparable };
 }
 
-function readFunnel(reports, authSignups, authUnread, eventMap) {
+function readFunnel(reports, authSignups, authUnread, eventMap, extra, days) {
   const [totals, events, bySource, bySourceEvent] = reports;
   const t = splitRows(totals)[0] || { cur: 0, base: 0 };
   // A total Google withheld is unknown, not 0.
@@ -362,6 +453,15 @@ function readFunnel(reports, authSignups, authUnread, eventMap) {
   const rows = splitRows(events, String);
   const { picked, comparable } = pickEvents(rows, eventMap);
   const gaps = cutOff(events) || withheld(events);
+  const automated = readAutomated(extra?.[0], t);
+  // The first day an event was seen, when that is clearly inside the window
+  // and it was never seen before it: tracking began part way through.
+  const windowStart = days[days.length - FUNNEL_DAYS + 3].date;
+  const since = (r) => {
+    if (r.base > 0 || !extra?.[2]) return null;
+    const first = rowsOf(extra[2]).filter((x) => dim(x, 0) === r.label && val(x, 0) > 0).map((x) => dim(x, 1)).sort()[0];
+    return first && first >= windowStart ? first : null;
+  };
   const steps = STEP_KEYS.map((key) => {
     if (key === "visit")
       return { key, label: STEP_LABELS[key], users: total(t.cur), previous: total(t.base), event: null, from: total(t.cur) == null ? "unread" : "analytics" };
@@ -372,6 +472,7 @@ function readFunnel(reports, authSignups, authUnread, eventMap) {
       key, label: STEP_LABELS[key], event: picked[key], from: "analytics",
       users: gaps && !r.cur ? null : r.cur,
       previous: comparable[key] && r.base > 0 ? r.base : null,
+      since: comparable[key] ? since(r) : null,
     };
     if (key === "signup" && authSignups != null)
       return { key, label: STEP_LABELS[key], users: authSignups, previous: null, event: null, from: "auth" };
@@ -386,6 +487,7 @@ function readFunnel(reports, authSignups, authUnread, eventMap) {
     const label = cleanLabel(dim(r, 0));
     const row = src.get(label) || { source: label, visit: 0, signup: 0, activation: 0, paid: 0 };
     row.visit += val(r, 0);
+    row.automated = automated ? Math.min(row.visit, automated.bySource[label] || 0) : null;
     src.set(label, row);
   }
   for (const r of rowsOf(bySourceEvent)) {
@@ -403,17 +505,24 @@ function readFunnel(reports, authSignups, authUnread, eventMap) {
     .map((r) => ({
       source: r.source,
       visit: r.visit,
+      automated: r.automated,
       signup: part("signup", r.signup),
       activation: part("activation", r.activation),
       paid: part("paid", r.paid),
     }));
-  return { days: FUNNEL_DAYS, steps, sources, tooManySources };
+  const { bySource: _, ...shown } = automated || {};
+  return { days: FUNNEL_DAYS, steps, sources, tooManySources, automated: automated && shown };
 }
 
 // The biggest drop-off: a step that got clearly worse beats the step that
 // simply loses the most, because the first one is news.
 function readDropoff(funnel) {
-  const s = funnel.steps.filter((x) => x.users != null);
+  // Rates are worked out on visitors who look like people. A step tracked for
+  // only part of the window would look like a drop-off, so it is left out.
+  const auto = funnel.automated;
+  const s = funnel.steps.filter((x) => x.users != null && !x.since).map((x) =>
+    x.key !== "visit" || !auto ? x
+      : { ...x, users: x.users - auto.users, previous: x.previous == null ? null : x.previous - auto.previous });
   const pairs = [];
   for (let i = 1; i < s.length; i++) {
     const [a, b] = [s[i - 1], s[i]];
@@ -424,7 +533,7 @@ function readDropoff(funnel) {
     const comparable = a.previous >= MIN_STEP && b.previous != null && b.previous <= a.previous;
     const previousRate = comparable ? b.previous / a.previous : null;
     const worse = comparable && rate < previousRate && rateZ(b.users, a.users, b.previous, a.previous) <= -2.5;
-    pairs.push({ from: a.key, to: b.key, fromLabel: a.label, toLabel: b.label, fromUsers: a.users, toUsers: b.users, rate, previousRate, worse });
+    pairs.push({ from: a.key, to: b.key, fromLabel: a.label, toLabel: b.label, fromUsers: a.users, allFrom: funnel.steps.find((x) => x.key === a.key).users, toUsers: b.users, rate, previousRate, worse });
   }
   if (!pairs.length) return null;
   return pairs.sort((a, b) => Number(b.worse) - Number(a.worse) || a.rate - b.rate)[0];
@@ -437,6 +546,8 @@ const p0 = (r) => {
   const v = r * 100;
   return `${v > 0 && v < 10 ? v.toFixed(1).replace(/\.0$/, "") : Math.round(v)}%`;
 };
+const dayName = (d) =>
+  new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8))).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 function segment(d) {
   if (d.dimension === "source")
     return d.label === "(direct)" ? "direct visits (no source recorded)" : `visits from “${d.label}”`;
@@ -449,16 +560,17 @@ const LOCAL_HOST = /^(localhost|127\.|0\.0\.0\.0|\[?::1|10\.|192\.168\.)/;
 
 /**
  * Build one project's brief.
- * @param input { id, name, reports: [batchA.reports, batchB.reports],
+ * @param input { id, name, reports: [batchA.reports, batchB.reports, batchC.reports],
  *   authSignups?: number|null, authUnread?: boolean (that read failed or was
  *   cut short), releases?: string[] (ISO times),
  *   eventMap?: { signup?, activation?, paid? }, now?: number }
  */
 export function buildBrief(input) {
   const { id, name, authSignups = null, authUnread = false, releases = [], eventMap, now = Date.now() } = input;
-  const [a, b] = input.reports || [];
+  const [a, b, c] = input.reports || [];
   // A failed read must never become "no visits" or "not tracked".
-  if ([a, b].some((batch) => !Array.isArray(batch) || batch.length < 5 || batch.some((r) => !r)))
+  if ([a, b].some((batch) => !Array.isArray(batch) || batch.length < 5 || batch.some((r) => !r)) ||
+    (c && (c.length < 3 || c.some((r) => !r))))
     throw new Error("Google Analytics did not return every report, so no brief can be written.");
   const days = dailySeries(a?.[0], now);
   const change = readChange(days);
@@ -478,9 +590,11 @@ export function buildBrief(input) {
   // With rows withheld a segment can look new or gone when it is neither, so
   // it can't explain a change, and only rows seen in both periods are shown.
   const patchy = DIMENSIONS.filter((_, i) => withheld(a[i + 1])).map(([key]) => key);
-  for (const key of patchy) rowsBy[key] = rowsBy[key].filter((r) => r.cur > 0 && r.base > 0 && r.label !== "(other)");
-  const driver = readDriver(Object.fromEntries(DIMENSIONS.map(([key]) => [key, patchy.includes(key) ? [] : rowsBy[key]])), change);
-  const funnel = readFunnel(b || [], authSignups, authUnread, eventMap);
+  for (const key of patchy) rowsBy[key] = rowsBy[key].filter((r) => r.cur > 0 && (r.base > 0 || !change.enoughHistory) && r.label !== "(other)");
+  const shift = automatedShift(c?.[1], change, past);
+  // Visits that look automated are never named as what grew the site.
+  const driver = shift ? null : readDriver(Object.fromEntries(DIMENSIONS.map(([key]) => [key, patchy.includes(key) ? [] : rowsBy[key]])), change);
+  const funnel = readFunnel(b || [], authSignups, authUnread, eventMap, c, days);
   const dropoff = readDropoff(funnel);
   const step = Object.fromEntries(funnel.steps.map((s) => [s.key, s]));
 
@@ -490,7 +604,7 @@ export function buildBrief(input) {
   const usualEngaged = baseVisits ? sum(baseDays, (d) => d.engaged) / baseVisits : null;
   // Automated traffic opens a page and leaves: almost no engaged visits, where
   // this project normally has them.
-  const bots =
+  const bots = !!shift && change.direction === "up" ||
     change.unusual && change.direction === "up" && !!driver && driver.current >= 20 &&
     driver.engagedRate < 0.1 && (usualEngaged ?? 0) >= 0.2;
   const silent = change.unusual && change.current === 0;
@@ -519,12 +633,14 @@ export function buildBrief(input) {
   if (step.signup.from === "unread" && authUnread)
     checks.push("New Firebase Auth accounts could not be read in full, so the signup number is unknown.");
   for (const s of funnel.steps)
-    if (s.event && s.users > 0 && s.previous == null)
+    if (s.since)
+      checks.push(`Tracking of “${s.label.toLowerCase()}” (${s.event}) starts on ${dayName(s.since)}, so its number covers only part of the ${FUNNEL_DAYS} days and is left out of the drop-off.`);
+    else if (s.event && s.users > 0 && s.previous == null)
       checks.push(`“${s.event}” has no comparable earlier number. If you started sending it recently, its count covers only part of the 28 days.`);
   // Only a name that plainly says money arrived goes without a warning.
   const paidName = eventMap?.paid || "";
-  if (paidName && (/trial|subscri|in_app|checkout|start|begin|fail|refund|cancel/i.test(paidName) || !/purchas|paid|payment|charge|order/i.test(paidName)))
-    checks.push(`“${paidName}” may also be sent when nobody pays (a free trial, or a checkout that was only started), so “Paid” may be too high.`);
+  if (paidName && !/^(purchased?|purchase_(completed|succeeded)|payment_(succeeded|success|received|completed)|invoice_paid|order_(paid|completed)|charge_succeeded|subscription_paid)$/i.test(paidName))
+    checks.push(`Aerie cannot tell if “${paidName}” is only sent when money arrives. If it is also sent when nobody pays (a free trial, or a checkout that was only started), “Paid” is too high.`);
   const missing = funnel.steps.filter((s) => s.from === "missing" || s.from === "auth");
   if (missing.length)
     checks.push(`Not tracked yet: ${missing.map((s) => `${s.label.toLowerCase()} (send “${funnelEvents(eventMap)[s.key][0]}”, or tell Aerie which event you use)`).join(", ")}.`);
@@ -552,9 +668,29 @@ export function buildBrief(input) {
       : `That is ${change.direction === "up" ? "more" : "fewer"} than any of the last ${change.weeks} weeks, but not by enough to be sure it is a real change.`}`;
   else headline = `A normal week: ${n0(change.current)} visits, against the usual ${n0(change.normal)}.`;
 
+  if (shift) headline = headline.replace(/\.$/, `, but most of the ${change.direction === "up" ? "rise" : "drop"} is visits that look automated.`);
+
+  // How good the visits are, next to how many there are.
+  const weekly = (list) => sum(list, (d) => d.engaged);
+  const engaged = unread ? null : {
+    current: curEngaged,
+    normal: change.enoughHistory ? Math.round(weekly(days.slice(-WEEK_DAYS * (change.weeks + 1), -WEEK_DAYS)) / change.weeks) : null,
+  };
+  const quality = [];
+  if (engaged && change.current)
+    quality.push(`${n0(engaged.current)} of this week's ${n0(change.current)} visits were engaged (stayed over 10 seconds, saw two pages or did something that counts)${engaged.normal == null ? "" : `, against ${n0(engaged.normal)} in a normal week`}.`);
+  const auto = funnel.automated;
+  if (auto?.users)
+    quality.push(`About ${n0(auto.users)} of ${n0(auto.of)} visitors in the last ${FUNNEL_DAYS} days look automated: mostly ${place(auto.groups[0])}, ${p0(auto.groups[0].engagedRate)} engaged. They are still counted in the totals, but left out of the rates.`);
+  if (c && !auto) checks.push("There are too many sources and cities to check for automated visits.");
+  const month = days.slice(-FUNNEL_DAYS);
+  if (c && !auto?.users && sum(month, (d) => d.visits) >= 100 && weekly(month) / sum(month, (d) => d.visits) < 0.1)
+    checks.push("Almost no visits are engaged. Either most of them are automated or engagement is not being measured; the numbers alone cannot tell which.");
+
   // Where it shows up, and what lines up with it. Never "because".
   const likely = [];
   if (silent) likely.push("Either the site is down or the tracking code stopped loading. The numbers alone cannot tell which.");
+  else if (shift) likely.push(`About ${n0(shift.visits)} of this week's visits look automated, normally ${n0(shift.normal)}: mostly ${shift.top}. Almost none of them are engaged.`);
   else if (driver) {
     likely.push(`${driver.share > 0.5 ? "Most" : "The largest part"} of the change (${p0(driver.share)}) is in ${segment(driver)}: ${n0(driver.current)} this week, normally ${n0(driver.normal)}.`);
     if (bots) likely.push(`Only ${p0(driver.engagedRate)} of those visits were engaged, against ${p0(usualEngaged)} normally, so they look automated.`);
@@ -576,7 +712,8 @@ export function buildBrief(input) {
   const act = (priority, text, evidence) => (action = action || { priority, text, evidence });
   if (status === "nodata") act(15, "Open the site and check that Google Analytics is installed and sending data.", "visits");
   if (silent) act(100, "Open the site now. If it loads, check that the Google Analytics tag is still on the page.", "visits");
-  if (bots) act(70, `Leave ${segment(driver)} out when you judge this week, and do not act on the rise until those visits show engagement.`, driver.dimension);
+  if (shift) act(change.direction === "up" ? 70 : 60, "Do not act on this change. Judge this week by the engaged visits, because most of the difference looks automated.", "visits");
+  if (bots && driver) act(70, `Leave ${segment(driver)} out when you judge this week, and do not act on the rise until those visits show engagement.`, driver.dimension);
   if (change.unusual && change.direction === "down")
     act(85, driver
       ? driver.dimension === "page" ? `Open “${driver.label}” and check that it loads, still ranks and is still linked.`
@@ -600,7 +737,7 @@ export function buildBrief(input) {
     act(48, `Send the event “${wanted.paid[0]}” when someone pays, so you can see which sources bring paying users.`, "funnel");
   if (step.activation.from === "missing" && step.signup.users >= 10)
     act(45, `Send the event “${wanted.activation[0]}” the first time someone gets real value, so you can see who stalls after signup.`, "funnel");
-  const best = bestSource(funnel);
+  const best = step.signup.since ? null : bestSource(funnel);
   if (best) act(42, `Put more effort into “${best.source}”: ${p0(best.rate)} of its visitors sign up, against ${p0(best.rest)} from everywhere else.`, "funnel");
   if (dropoff) act(35, `Work on “${dropoff.fromLabel}” to “${dropoff.toLabel}”: in 28 days ${n0(dropoff.fromUsers)} people did the first ${target.from === "auth" ? `and there were ${n0(dropoff.toUsers)} new accounts` : `and ${n0(dropoff.toUsers)} did the second`}.`, "funnel");
   if (status === "unread") act(12, "Do not act on this week's visits: Google Analytics held some of them back. Look at the funnel and the sources instead.", "funnel");
@@ -621,12 +758,13 @@ export function buildBrief(input) {
   // Without a single full earlier week, normal is unknown, not 0.
   if (!change.weeks) Object.assign(publicChange, { normal: null, low: null, high: null, direction: "flat" });
   return {
-    id, name: cleanLabel(name), status, headline, likely, bots,
-    change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null },
+    id, name: cleanLabel(name), status, headline, quality, likely, bots,
+    change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null, engaged, automatedShare: shift && shift.share },
     driver: driver && { dimension: driver.dimension, label: driver.label, current: driver.current, normal: driver.normal, share: driver.share },
     funnel, dropoff, action, checks,
     evidence: { days: days.map(({ date, visits }) => ({ date, visits: unread && !visits ? null : visits })), ...evidence },
     tooMany,
+    heldBack: patchy,
   };
 }
 
@@ -634,10 +772,10 @@ export function buildBrief(input) {
 function bestSource(funnel) {
   const rows = funnel.sources.filter((r) => r.signup != null);
   let best = null;
-  const all = funnel.steps[0].users;
+  const all = funnel.steps[0].users - (funnel.automated?.users || 0);
   const signed = funnel.steps[1].users;
   for (const r of rows) {
-    if (r.source === "(direct)" || r.source === "(not set)" || r.visit < MIN_STEP || r.signup < 5) continue;
+    if (r.source === "(direct)" || r.source === "(not set)" || r.automated || r.visit < MIN_STEP || r.signup < 5) continue;
     const restN = all - r.visit;
     const restS = Math.max(0, signed - r.signup);
     if (restN < MIN_STEP) continue;
@@ -663,10 +801,11 @@ export function buildEstateBrief(briefs) {
   let headline;
   if (!seen.length) headline = "No visits recorded on any project in the last five weeks.";
   else if (!readable) headline = "This week cannot be compared with a normal one.";
-  else if (!moved.length) headline = `Nothing unusual this week across ${plural(readable)}.`;
+  else if (!comparable.length) headline = "Not enough history yet to compare this week with a normal one.";
+  else if (!moved.length) headline = `Nothing unusual this week across ${plural(comparable.length)}.`;
   else {
-    const up = moved.filter((b) => b.change.direction === "up").map((b) => b.name);
-    const down = moved.filter((b) => b.change.direction === "down").map((b) => b.name);
+    const up = moved.filter((b) => b.change.direction === "up").map((b) => (b.change.automatedShare ? `${b.name} (mostly automated visits)` : b.name));
+    const down = moved.filter((b) => b.change.direction === "down").map((b) => (b.change.automatedShare ? `${b.name} (mostly automated visits)` : b.name));
     headline = [down.length && `${down.join(", ")} ${down.length > 1 ? "are" : "is"} down`, up.length && `${up.join(", ")} ${up.length > 1 ? "are" : "is"} up`]
       .filter(Boolean).join("; ") + " against a normal week.";
   }
@@ -689,10 +828,10 @@ export function buildEstateBrief(briefs) {
 /** Plain-text version of the briefs, to paste into Claude or any assistant. */
 export function buildPrompt(briefs) {
   const data = briefs.map((b) => ({
-    project: b.name, headline: b.headline, whereItShowsUp: b.likely, suggestedAction: b.action.text,
-    visits: { thisWeek: b.change.current, normalWeek: b.change.normal, lowestRecentWeek: b.change.low, highestRecentWeek: b.change.high, weeksCompared: b.change.weeks },
-    funnelLast28Days: b.funnel.steps.map((s) => ({ step: s.label, count: s.users, previous28Days: s.previous, countedFrom: { analytics: "Google Analytics people", auth: "new Firebase Auth accounts", missing: "not tracked", unread: "could not be read" }[s.from] })),
-    funnelBySource: b.funnel.sources, dataChecks: b.checks,
+    project: b.name, headline: b.headline, visitQuality: b.quality, whereItShowsUp: b.likely, suggestedAction: b.action.text,
+    visits: { thisWeek: b.change.current, thisWeekIsAMinimum: b.status === "unread" || undefined, normalWeek: b.change.normal, lowestRecentWeek: b.change.low, highestRecentWeek: b.change.high, weeksCompared: b.change.weeks },
+    funnelLast28Days: b.funnel.steps.map((s) => ({ step: s.label, count: s.users, previous28Days: s.previous, trackedSince: s.since || undefined, countedFrom: { analytics: "Google Analytics people", auth: "new Firebase Auth accounts", missing: "not tracked", unread: "could not be read" }[s.from] })),
+    likelyAutomated: b.funnel.automated, funnelBySource: b.funnel.sources, dataChecks: b.checks, breakdownsHeldBackByGoogle: b.heldBack, breakdownsTooLongToRead: b.tooMany,
     biggestMoves: { sources: b.evidence.source, landingPages: b.evidence.page, countries: b.evidence.country, devices: b.evidence.device },
   }));
   return [

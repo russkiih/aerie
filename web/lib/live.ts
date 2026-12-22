@@ -55,9 +55,10 @@ export interface TrafficTotals {
   // failed. Never derive it by adding up daily active users: someone active on
   // 10 days would count 10 times.
   activeUsers: number | null;
-  newUsers: number;
-  events: number;
-  views: number;
+  // null = Google withheld the number.
+  newUsers: number | null;
+  events: number | null;
+  views: number | null;
 }
 
 // How many days of daily traffic we pull per property. One continuous,
@@ -163,7 +164,7 @@ const ZERO_POINT = (date: string): TrafficPoint => ({
 });
 
 // Only additive metrics: active users can't be summed across days.
-function sumTotals(series: TrafficPoint[]): Omit<TrafficTotals, "activeUsers"> {
+function sumTotals(series: TrafficPoint[]) {
   return series.reduce(
     (t, p) => ({
       newUsers: t.newUsers + p.newUsers,
@@ -235,7 +236,7 @@ export function estateTotals(
     events28d: sumKnown(
       projects,
       (p) => p.traffic?.totals.events,
-      (p) => p.unread?.traffic
+      (p) => p.traffic != null || p.unread?.traffic
     ),
   };
 }
@@ -618,6 +619,19 @@ export async function fetchAnalyticsProperty(token: string, projectId: string) {
   }
 }
 
+interface GaReport {
+  rows?: any[];
+  metadata?: {
+    subjectToThresholding?: boolean;
+    dataLossFromOtherRow?: boolean;
+    samplingMetadatas?: unknown[];
+  };
+}
+// Google says rows were withheld or lumped together, so an absent row is
+// unknown rather than zero.
+const isWithheld = (r: GaReport) =>
+  !!(r.metadata?.subjectToThresholding || r.metadata?.dataLossFromOtherRow || r.metadata?.samplingMetadatas?.length);
+
 export async function fetchTraffic(
   token: string,
   propertyId: string,
@@ -643,27 +657,53 @@ export async function fetchTraffic(
   // No date dimension → GA4 dedupes people across the whole 28 days.
   const uniqueBody = JSON.stringify({
     dateRanges: [{ startDate: "28daysAgo", endDate: "yesterday" }],
-    metrics: [{ name: "activeUsers" }],
+    metrics: [
+      { name: "activeUsers" },
+      { name: "newUsers" },
+      { name: "eventCount" },
+      { name: "screenPageViews" },
+    ],
   });
   try {
     // Separate requests (not a batch) so losing the total keeps the chart.
     let uniqueError: unknown = null;
     const [report, unique] = await Promise.all([
-      gaPost<{ rows?: any[]; metadata?: { timeZone?: string } }>(
+      gaPost<GaReport & { metadata?: { timeZone?: string } }>(
         token,
         url,
         dailyBody
       ),
-      gaPost<{ rows?: any[] }>(token, url, uniqueBody).catch((e) => {
+      gaPost<GaReport>(token, url, uniqueBody).catch((e) => {
         uniqueError = e;
         return null;
       }),
     ]);
     if (uniqueError) record("traffic-total", projectId, uniqueError);
-    // GA4 omits the row entirely when nobody was active.
-    const activeUsers = unique
-      ? Number(unique.rows?.[0]?.metricValues?.[0]?.value || 0)
-      : null;
+    // GA4 omits the row entirely when nobody was active, and also when it
+    // withholds the numbers. Only the first of those is a zero.
+    const total = (i: number): number | null | undefined => {
+      if (!unique) return undefined;
+      const row = unique.rows?.[0];
+      if (!row) return isWithheld(unique) ? null : 0;
+      const v = row.metricValues?.[i]?.value;
+      return v === undefined ? undefined : Number(v);
+    };
+    // People can't be added up from days; the other totals can, unless days
+    // may be missing.
+    const totals = (days: TrafficPoint[]): TrafficTotals => {
+      const daily = sumTotals(days);
+      const known = !isWithheld(report);
+      const pick = (i: number, fromDays: number) => {
+        const v = total(i);
+        return v !== undefined ? v : known ? fromDays : null;
+      };
+      return {
+        activeUsers: total(0) ?? null,
+        newUsers: pick(1, daily.newUsers),
+        events: pick(2, daily.events),
+        views: pick(3, daily.views),
+      };
+    };
     const timeZone = report.metadata?.timeZone || undefined;
     const byDate = new Map<string, TrafficPoint>();
     for (const r of report.rows || []) {
@@ -694,7 +734,7 @@ export async function fetchTraffic(
       return {
         propertyId,
         timeZone,
-        totals: { activeUsers, newUsers: 0, events: 0, views: 0 },
+        totals: totals([]),
         series: [],
       };
     }
@@ -705,7 +745,7 @@ export async function fetchTraffic(
     return {
       propertyId,
       timeZone,
-      totals: { activeUsers, ...sumTotals(series.slice(-28)) },
+      totals: totals(series.slice(-28)),
       series,
     };
   } catch (e) {

@@ -123,7 +123,7 @@ test("untracked steps are null, and Auth fills signups in", () => {
 
 test("funnel by source keeps untracked columns null", () => {
   const b = make({ events: [["sign_up", 30, 30]], bySource: [["google", 300], ["x.com", 200]], bySourceEvent: [["google", "sign_up", 20], ["x.com", "sign_up", 10]] });
-  assert.deepEqual(b.funnel.sources[0], { source: "google", visit: 300, signup: 20, activation: null, paid: null });
+  assert.deepEqual(b.funnel.sources[0], { source: "google", visit: 300, automated: null, signup: 20, activation: null, paid: null });
 });
 
 test("a step that got worse beats the step that loses the most", () => {
@@ -370,4 +370,66 @@ test("a checkout event mapped to paid is flagged, a payment is not", () => {
   const warn = (paid: string) => /nobody pays/.test(buildBrief({ id: "d", name: "D", now: NOW, eventMap: { paid }, reports: [[daily(() => 20), {}, {}, {}, {}], [{}, {}, {}, {}, {}]] }).checks.join(" "));
   assert.ok(warn("checkout_completed") && warn("begin_checkout"));
   assert.ok(!warn("invoice_paid") && !warn("order_completed"));
+});
+
+// [source, city, this month, month before, engaged share, seconds per visit, this week, a normal week]
+type Place = [string, string, number, number, number, number, number, number];
+const extra = (places: Place[], since: [string, number][] = []) => [
+  { rows: places.flatMap(([s, c, n, p, e, sec]) => [row([s, c, "cur"], [n, n * e, n * sec, n]), row([s, c, "base"], [p, p * e, p * sec, p])]) },
+  { rows: places.flatMap(([s, c, , , e, sec, w, b]) => [row([s, c, "cur"], [w, w * e, w * sec]), row([s, c, "weeks12"], [b * 2, b * 2 * e, b * 2 * sec]), row([s, c, "week3"], [b, b * e, b * sec]), row([s, c, "week4"], [b, b * e, b * sec])]) },
+  { rows: since.map(([n, ago]) => row([n, key(ago)], [3])) },
+];
+const withPlaces = (places: Place[], o: { days?: (a: number) => number; source?: Seg[]; users?: [number, number]; events?: [string, number, number][]; since?: [string, number][] } = {}) =>
+  buildBrief({ id: "d", name: "D", now: NOW, reports: [
+    [daily(o.days || (() => 20)), seg(o.source || []), seg([]), seg([]), seg([])],
+    [
+      { rows: [row(["cur"], [o.users?.[0] ?? 1000]), row(["base"], [o.users?.[1] ?? 1000])] },
+      { rows: (o.events || []).flatMap(([n, c, p]) => [row([n, "cur"], [c]), row([n, "base"], [p])]) }, {}, {}, {},
+    ],
+    extra(places, o.since),
+  ] });
+
+test("visitors who look automated are shown, and left out of the rates", () => {
+  const b = withPlaces([["(direct)", "Farville", 400, 0, 0.01, 1, 100, 0], ["google", "Rome", 600, 1000, 0.6, 90, 40, 140]], { events: [["sign_up", 60, 100]] });
+  assert.equal(b.funnel.automated?.users, 400);
+  assert.equal(b.funnel.steps[0].users, 1000);
+  assert.equal(b.dropoff?.fromUsers, 600);
+  assert.equal(b.dropoff?.allFrom, 1000);
+  assert.equal(b.dropoff?.rate, 0.1);
+  assert.equal(b.dropoff?.worse, false);
+  assert.match(b.quality.join(" "), /About 400 of 1,000 visitors.*Farville/);
+});
+
+test("low engagement everywhere is not called automated", () => {
+  const b = withPlaces([["(direct)", "Farville", 400, 400, 0.01, 1, 100, 100], ["google", "Rome", 600, 600, 0.02, 2, 40, 40]]);
+  assert.equal(b.funnel.automated?.users, 0);
+  assert.doesNotMatch(b.quality.join(" "), /automated/);
+});
+
+test("growth made of automated visits is not credited to a source", () => {
+  const b = withPlaces([["(direct)", "Farville", 160, 0, 0, 1, 150, 0], ["google", "Rome", 560, 560, 0.6, 60, 130, 140]],
+    { days: (a) => (a <= 7 ? 40 : 20), source: [["(direct)", 150, 0], ["google", 130, 140]] });
+  assert.equal(b.status, "change");
+  assert.equal(b.driver, null);
+  assert.match(b.headline, /most of the rise is visits that look automated/);
+  assert.match(b.action.text, /Do not act on this change/);
+  assert.match(buildEstateBrief([b]).headline, /D \(mostly automated visits\) is up/);
+});
+
+test("a step tracked for only a few days is no drop-off", () => {
+  const b = withPlaces([["google", "Rome", 1000, 1000, 0.6, 60, 140, 140]], { events: [["sign_up", 6, 0]], since: [["sign_up", 2], ["sign_up", 1]] });
+  assert.equal(b.funnel.steps[1].since, key(2));
+  assert.equal(b.dropoff, null);
+  assert.match(b.checks.join(" "), /starts on 13 Jun/);
+});
+
+test("a withheld table on a young project keeps what is known", () => {
+  const flag = { metadata: { subjectToThresholding: true } };
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [
+    [daily((a) => (a <= 10 ? 20 : 0)), { ...seg([["google", 140, 0]]), ...flag }, { ...flag }, seg([]), seg([])],
+    [{ rows: [row(["cur"], [200])] }, {}, {}, {}, {}],
+  ] });
+  assert.deepEqual(b.evidence.source, [{ label: "google", current: 140, normal: null }]);
+  assert.deepEqual(b.heldBack, ["source", "page"]);
+  assert.match(buildEstateBrief([b]).headline, /Not enough history yet/);
 });

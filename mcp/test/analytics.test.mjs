@@ -149,7 +149,7 @@ test("a project's own event names reach the request and the funnel", async () =>
   assert.match(JSON.stringify(gaCalls()[0].body), /workspace_created/);
   assert.deepEqual(out.steps.map((s) => s.users), [100, 20, null, null]);
   await analytics.brief("demo-one", { signup: "workspace_created" });
-  assert.equal(gaCalls().filter((c) => JSON.stringify(c.body).includes("workspace_created")).length, 2);
+  assert.equal(gaCalls().filter((c) => JSON.stringify(c.body).includes("workspace_created")).length, 4);
 });
 
 test("realtime returns names and counts only", async () => {

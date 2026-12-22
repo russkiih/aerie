@@ -334,19 +334,19 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
     const byId = new Map(briefs.map((b) => [b.id, b]));
     return {
       headline: warning + estate.headline,
-      complete: !missing,
+      complete: !missing && !estate.unread,
       visitsThisWeek: estate.total,
       likeForLike: {
         projects: estate.compared,
-        visitsThisWeek: estate.current,
-        visitsNormalWeek: estate.normal,
+        visitsThisWeek: estate.compared ? estate.current : null,
+        visitsNormalWeek: estate.compared ? estate.normal : null,
         note: "Only projects old enough to have a normal week. Compare these two with each other, not with the total.",
       },
       doFirst: estate.top,
       projects: estate.order.map((id, i) => {
         const b = byId.get(id);
         const short = { id: b.id, name: b.name, status: b.status, headline: b.headline, ...(b.notes.length && (i < DETAILED_BRIEFS ? { notes: b.notes } : { hasNotes: true })) };
-        return i < DETAILED_BRIEFS ? { ...short, likely: b.likely, action: b.action.text, checks: b.checks } : short;
+        return i < DETAILED_BRIEFS ? { ...short, quality: b.quality, likely: b.likely, action: b.action.text, checks: b.checks } : short;
       }),
       notLinked,
       failed,
@@ -370,7 +370,7 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
     const out = {};
     Object.keys(metrics).forEach((key, i) => {
       // A row Google withheld is unknown, not 0.
-      const read = (x) => (x || !notes(r).length ? num(x, i) : null);
+      const read = (x) => num(x, i) || (notes(r).length ? null : 0);
       const [current, previous] = [read(cur), read(prev)];
       if (current === null || previous === null) {
         out[key] = { current, previous, change: null, changePercent: null };
@@ -404,19 +404,20 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
   async function funnel(projectId, events) {
     checkEvents(events);
     const { project, property } = await resolve(projectId);
-    const reports = await batch(property, insightRequests(events)[1]);
-    const b = buildBrief({ id: project.id, name: project.name, reports: [NO_TREND, reports], eventMap: events, now: now() });
+    const [reports, extra] = await Promise.all(insightRequests(events).slice(1).map((b) => batch(property, b)));
+    const b = buildBrief({ id: project.id, name: project.name, reports: [NO_TREND, reports, extra], eventMap: events, now: now() });
     return {
       project,
       ...b.funnel,
       dropoff: b.dropoff,
       checks: b.checks,
       notes: [
-        "null means not tracked, not zero.",
+        "null is never zero: from \"missing\" means not tracked, from \"unread\" means the number could not be read.",
         "Steps count the people who did each thing in the window, not a strict sequence.",
         "People per source can add up to more than the total.",
+        "automated is about how many visitors look automated. Steps still include them; dropoff leaves them out (allFrom has everyone).",
         ...sourceNote(b.funnel, reports[2]),
-        ...notesOf(reports),
+        ...notesOf([...reports, ...extra]),
       ],
     };
   }
@@ -468,7 +469,7 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
     const rows = mergeRows(all, spec.count, complete, dim === "event");
     const shown = rows.slice(0, Math.min(max, MAX_ROWS));
     return {
-      project, dimension: dim, days, complete, rows: shown,
+      project, dimension: dim, days, complete: complete && !(notesOf(pages).length && !all.length), rows: shown,
       moreRows: rows.length > shown.length || !complete,
       notes: [
         ...(complete ? [] : [AT_LEAST]),

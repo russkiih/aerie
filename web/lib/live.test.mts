@@ -200,3 +200,18 @@ test("service lists read every page", async () => {
   const s = await live.fetchProjectServices("t", "p");
   assert.deepEqual(s.functions!.names, ["a", "b"]);
 });
+
+test("totals Google withheld are unknown, not zero", async () => {
+  const metadata = { subjectToThresholding: true };
+  mock((c) => (isDaily(c) ? daily : { body: { metadata } }));
+  const some = await live.fetchTraffic("t", "1", "p");
+  assert.equal(some!.totals.activeUsers, null);
+  mock(() => ({ body: { metadata } }));
+  const none = await live.fetchTraffic("t", "1", "p");
+  assert.deepEqual(none!.totals, { activeUsers: null, newUsers: null, events: null, views: null });
+  const all = live.estateTotals([{ userCount: 1, firestore: null, traffic: none } as any]);
+  assert.deepEqual([all.active28d, all.events28d], [{ value: null, missing: 1 }, { value: null, missing: 1 }]);
+  mock(() => ({ body: {} }));
+  const quiet = await live.fetchTraffic("t", "1", "p");
+  assert.deepEqual(quiet!.totals, { activeUsers: 0, newUsers: 0, events: 0, views: 0 });
+});

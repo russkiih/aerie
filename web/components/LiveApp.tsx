@@ -629,7 +629,10 @@ export default function LiveApp() {
         .then((u) => {
           if (live()) setUser(u);
         })
-        .catch(() => {});
+        // Another account may have been picked, so don't keep the old email.
+        .catch(() => {
+          if (live()) setUser(null);
+        });
       const raw = await fetchProjects(token);
       if (!live()) return;
       setProgress({ done: 0, total: raw.length });

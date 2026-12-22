@@ -121,6 +121,20 @@ function insightReport(b, r) {
     }
     return { metadata, rows };
   }
+  if (dims[1] === "city") {
+    // Everyone from one city, engaged; b.auto adds [source, city, month, month before, week, normal week].
+    const month = dims[0] === "firstUserSource";
+    const groups = Object.entries(b.source).map(([s, [w, n]]) => [s, "Lisbon", w * 4, n * 4, w, n, 0.6, 60]);
+    if (b.auto) groups.push([...b.auto, 0.01, 1]);
+    const cells = (n, e, sec) => [n, n * e, n * sec, n];
+    return {
+      metadata,
+      rows: groups.flatMap(([s, c, m, p, w, n, e, sec]) => month
+        ? [row([s, c, "cur"], cells(m, e, sec)), row([s, c, "base"], cells(p, e, sec))]
+        : [row([s, c, "cur"], cells(w, e, sec)), row([s, c, "weeks12"], cells(n * 2, e, sec)), row([s, c, "week3"], cells(n, e, sec)), row([s, c, "week4"], cells(n, e, sec))]),
+    };
+  }
+  if (dims.join() === "eventName,date") return { metadata, rows: [] };
   if (DIM_KEY[dims[0]])
     return {
       metadata,
@@ -836,7 +850,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
     { id: "paper-kites-demo", name: "Paper Kites", number: "2", prop: "300002", brief: many(60, 300, { funnel: { visit: [1500, 1600], events: { sign_up: [90, 96], activate: [40, 44], purchase: [9, 8] } } }) },
     { id: "north-ledger-demo", name: "North Ledger", number: "3", prop: "300003", brief: { ...flat(200), funnel: { visit: [900, 880], events: {} } } },
     { id: "tiny-tides-demo", name: "Tiny Tides", number: "4", prop: "300004", brief: { ...flat(6), funnel: { visit: [22, 20], events: {} } } },
-    { id: "blue-lantern-demo", name: "Blue Lantern", number: "5", prop: "300005", brief: { ...flat(320), funnel: { visit: [1200, 1180], events: { sign_up: [150, 149], activate: [70, 71], purchase: [20, 19] } } } },
+    { id: "blue-lantern-demo", name: "Blue Lantern", number: "5", prop: "300005", brief: { ...flat(320), auto: ["(direct)", "Farville", 420, 0, 0, 0], funnel: { visit: [1200, 1180], events: { sign_up: [150, 149], activate: [70, 71], purchase: [20, 19] } } } },
     { id: "old-orchard-demo", name: "Old Orchard", number: "6", prop: "300006", brief: { source: {}, page: {}, country: {}, device: {}, funnel: { visit: [0, 0], events: {} } } },
     { id: "quiet-otter-demo", name: "Quiet Otter", number: "7", prop: "300007", brief: { ...flat(150), funnel: { visit: [600, 590], events: {} } } },
     { id: "plain-harbor-demo", name: "Plain Harbor", number: "8", prop: null },
@@ -912,6 +926,15 @@ await section.screenshot({ path: "live-sources-panels.png" });
   await estate.getByRole("button", { name: "Try again" }).click();
   await estate.getByRole("button", { name: /^Show (all 7|fewer)/ }).waitFor({ timeout: 15000 });
   check((await estate.getByText(/Couldn.t read/).count()) === 0, "retry recovers the failed project");
+
+  // Visits that look automated are shown and left out of the rates.
+  await projectCard(bp, "Blue Lantern").click();
+  await dialog.getByText(/visitors in the last 28 days look automated/).waitFor({ timeout: 15000 });
+  check((await dialog.getByText("about 420 look automated").count()) >= 1, "automated visitors shown beside the total");
+  check((await dialog.getByText(/leaving out about 420/).count()) === 1, "drop-off leaves automated visitors out");
+  await shot("brief-automated");
+  await fits("automated visitors");
+  await closeDialog();
 
   // A failed account count is unknown, and the card's retry corrects the brief.
   const signups = dialog.getByRole("region", { name: "From visit to paid" }).locator("li").filter({ hasText: "Signed up" });
