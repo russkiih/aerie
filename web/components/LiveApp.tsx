@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteFooter } from "@/components/SiteFooter";
+import { EstateBrief, ProjectBrief } from "@/components/Brief";
+import { clearBriefs } from "@/lib/insights-live";
 import { recordUserCounts } from "@/lib/user-deltas";
 import { lastEmail, readHidden, rememberEmail, setProjectHidden, showAllHidden, splitHidden } from "@/lib/hidden-projects";
 import {
@@ -597,6 +599,7 @@ export default function LiveApp() {
   function disconnect() {
     runRef.current++;
     clearToken(token || undefined);
+    clearBriefs();
     setToken(null);
     setUser(null);
     setProjects([]);
@@ -617,6 +620,7 @@ export default function LiveApp() {
       setError("");
       setDiag([]);
       resetLiveErrors();
+      clearBriefs();
       setPhase("loading");
       const token = await requestToken();
       if (!live()) return;
@@ -923,6 +927,16 @@ export default function LiveApp() {
         </div>
       </header>
 
+      {phase === "ready" && token && (
+        <EstateBrief
+          projects={freeProjects}
+          token={token}
+          email={userEmail}
+          onOpen={(id) => setSelected(id)}
+          onReload={reloadProject}
+        />
+      )}
+
       <div className="grid grid-cols-2 gap-[13px] sm:grid-cols-3 lg:grid-cols-6">
         <Stat
           label="Projects"
@@ -931,7 +945,7 @@ export default function LiveApp() {
           accent
         />
         <Stat
-          label="Users"
+          label="Accounts"
           value={totals.known.users.value?.toLocaleString() ?? "—"}
           sub={
             totals.known.users.missing
@@ -1118,7 +1132,7 @@ export default function LiveApp() {
         <div className={tabRailFluid} role="group" aria-label="Sort projects">
           {(
             [
-              ["users", "Users"],
+              ["users", "Accounts"],
               ["docs", "Docs"],
               ["traffic", "Traffic"],
               ["name", "A–Z"],
@@ -1205,7 +1219,7 @@ export default function LiveApp() {
                   )}
                   <div className="grid grid-cols-3 gap-2 border-t border-line2 pt-3.5">
                     <Mini
-                      label="Users"
+                      label="Accounts"
                       value={p.userCount}
                       delta={userDeltas[p.id]}
                     />
@@ -1333,6 +1347,7 @@ export default function LiveApp() {
           key={sel.id}
           project={sel}
           token={token}
+          email={userEmail}
           onClose={() => setSelected(null)}
           pro={pro}
           onUpgrade={() => setShowUpgrade(true)}
@@ -1849,6 +1864,7 @@ function AnalystKeyInput({
 function DetailModal({
   project,
   token,
+  email,
   onClose,
   pro = true,
   onUpgrade,
@@ -1856,6 +1872,7 @@ function DetailModal({
 }: {
   project: LiveProject;
   token: string | null;
+  email: string | null;
   onClose: () => void;
   pro?: boolean;
   onUpgrade?: () => void;
@@ -1869,6 +1886,7 @@ function DetailModal({
   const [services, setServices] = useState<ProjectServices | null>(null);
   const [billing, setBilling] = useState<ProjectBilling | null>(null);
   const [sources, setSources] = useState<TrafficBreakdown | null>(null);
+  const [sourcesFailed, setSourcesFailed] = useState(false);
   const [online, setOnline] = useState<number | null>(null);
   const [chartMetric, setChartMetric] = useState<"active" | "signups">(
     "active"
@@ -1967,9 +1985,12 @@ function DetailModal({
   useEffect(() => {
     let alive = true;
     setSources(null);
+    setSourcesFailed(false);
     if (token && t?.propertyId) {
       fetchTrafficBreakdown(token, t.propertyId, project.id, range).then((b) => {
-        if (alive) setSources(b);
+        if (!alive) return;
+        setSources(b);
+        setSourcesFailed(!b);
       });
     }
     return () => {
@@ -2180,7 +2201,7 @@ function DetailModal({
 
         <div className="mt-5 grid grid-cols-3 gap-2 sm:gap-[11px]">
           <TileStat
-            label="Users"
+            label="Accounts"
             value={tileNum(project.userCount)}
             title={project.userCount?.toLocaleString()}
           />
@@ -2196,6 +2217,7 @@ function DetailModal({
             accent
           />
         </div>
+        <ProjectBrief project={project} token={token} email={email} />
         {/* Console link moves here on phones so the header row has room. */}
         <a
           href={consoleUrl(project.id)}
@@ -2405,7 +2427,13 @@ function DetailModal({
 
 
         {/* Vercel-style source breakdowns — where the traffic comes from */}
-        {t && sources === null && (
+        {t && sourcesFailed && (
+          <p role="alert" className="mt-6 text-[12.5px] text-warn">
+            Couldn&apos;t load pages, sources and events. Pick another range or
+            reopen this project to try again.
+          </p>
+        )}
+        {t && sources === null && !sourcesFailed && (
           <div className="mt-6 grid gap-[11px] sm:grid-cols-2">
             <div className="skeleton h-32 rounded-[13px]" />
             <div className="skeleton h-32 rounded-[13px]" />
