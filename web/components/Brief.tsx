@@ -732,13 +732,13 @@ function FunnelPanel({
                   Visited
                 </th>
                 <th scope="col" className="w-[46px] pb-1 text-right font-medium sm:w-[80px]">
-                  Signed up
+                  {funnel.steps[1].label}
                 </th>
                 <th scope="col" className="w-[58px] pb-1 text-right font-medium sm:w-[80px]">
                   Activated
                 </th>
                 <th scope="col" className="w-[36px] pb-1 text-right font-medium sm:w-[64px]">
-                  Paid
+                  {funnel.steps[3].label}
                 </th>
               </tr>
             </thead>

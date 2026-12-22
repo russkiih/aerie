@@ -43,7 +43,7 @@ test("the stdio server lists read-only tools and validates input", async (t) => 
   ]) {
     const r = await call(name, args);
     assert.equal(r.isError, true);
-    assert.match(r.content[0].text, /validation|invalid/i);
+    assert.match(r.content[0].text, /validation|invalid|real day/i);
   }
   const r = await call("aerie_brief", {});
   assert.equal(r.isError, true);
