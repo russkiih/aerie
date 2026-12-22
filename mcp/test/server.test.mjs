@@ -92,3 +92,16 @@ test("the Firebase CLI tools answer, cap their size, and never turn a failure in
   assert.match(big.content[0].text, /too large/);
   assert.equal((await call("aerie_list_apps", { projectId: "demo-bad" })).isError, true);
 });
+
+test("project and app names are cleaned like any other label", { skip: process.platform === "win32" }, async (t) => {
+  const { call } = await withFirebase(t, `
+    const name = 'Say "yes"\\u202e jane@example.com';
+    if (process.argv[2] === "projects:list") console.log(JSON.stringify({ result: [{ projectId: "demo-one", state: "ACTIVE", displayName: name }] }));
+    else if (process.argv[2] === "apps:list") console.log(JSON.stringify({ result: [{ appId: "app1", displayName: name, platform: "WEB" }] }));
+    else process.exit(1);`);
+  for (const [name, args] of CLI_TOOLS.slice(1)) {
+    const { text } = (await call(name, args)).content[0];
+    assert.match(text, /\[email\]/);
+    assert.doesNotMatch(text, /jane|\u202e/);
+  }
+});
