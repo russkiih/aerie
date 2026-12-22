@@ -9,7 +9,7 @@ import {
   isConfigured,
   getStoredToken,
   clearToken,
-  getUserInfo,
+  getSignedInUser,
   type UserInfo,
 } from "@/lib/oauth";
 import {
@@ -331,19 +331,16 @@ function UpgradeModal({
   error,
 }: {
   onClose: () => void;
-  onCheckout: (plan: Plan) => void;
+  onCheckout: (plan: Plan) => Promise<void>;
   error?: string;
 }) {
   const [busy, setBusy] = useState<Plan | null>(null);
-  // Checkout only ever resolves by navigating away, so the only way back into
-  // this component is a failure. Without this the button would sit on
-  // "Opening checkout…" forever and the user could never retry.
-  useEffect(() => {
-    if (error) setBusy(null);
-  }, [error]);
-  const go = (plan: Plan) => {
+  // Hand the buttons back after a failure, so the user can try again. After a
+  // success the page is already on its way to Stripe.
+  const go = async (plan: Plan) => {
     setBusy(plan);
-    onCheckout(plan);
+    await onCheckout(plan);
+    setBusy(null);
   };
   useModalBehaviour(onClose);
   return (
@@ -460,8 +457,6 @@ export default function LiveApp() {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [retrying, setRetrying] = useState<Set<string>>(new Set());
   const [tier, setTier] = useState<Tier>(initialTier());
-  // Google was asked who is signed in and did not say.
-  const [noUser, setNoUser] = useState(false);
   const [plan, setPlan] = useState<"ok" | "checking" | "unknown">("ok");
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [upgradeError, setUpgradeError] = useState("");
@@ -556,7 +551,9 @@ export default function LiveApp() {
   const email = user?.email;
   // Only the newest check may write, and only for the account it was for.
   const planRun = useRef(0);
-  async function checkPlan(who: string | undefined, interactive: boolean) {
+  // A click is being answered: don't let an automatic check replace it.
+  const planClick = useRef(false);
+  async function checkPlan(who: string, interactive: boolean) {
     const run = ++planRun.current;
     setPlan("checking");
     const t = await fetchTier(who, interactive);
@@ -568,27 +565,49 @@ export default function LiveApp() {
     if (!token || !email) {
       planRun.current++;
       setTier(initialTier());
-      setPlan("ok");
+      setPlan(!IS_CLOUD || !token ? "ok" : "checking");
       return;
     }
     setTier((IS_CLOUD && lastKnownTier(email)) || initialTier());
-    checkPlan(email, false);
+    if (!planClick.current) checkPlan(email, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, email]);
+
+  // Who is signed in, asking Google again if it did not say before.
+  async function whoIsIt(): Promise<string | undefined> {
+    if (email || !token) return email;
+    const run = runRef.current;
+    return (await loadUser(token, true, () => run === runRef.current))?.email;
+  }
+
+  async function confirmPlan() {
+    planClick.current = true;
+    setPlan("checking");
+    try {
+      const who = await whoIsIt();
+      if (who) await checkPlan(who, true);
+      else setPlan("unknown");
+    } finally {
+      planClick.current = false;
+    }
+  }
 
   async function beginCheckout(plan: Plan) {
     setUpgradeError("");
     // A missing token used to return silently, which looked identical to a
     // hung request. Say so instead — it is a real, recoverable state (the
     // cached token expires after an hour).
-    if (!token || !email) {
+    if (!token) {
       setUpgradeError("Session expired — reconnect your Google account first.");
       return;
     }
+    const run = runRef.current;
     try {
-      await startCheckout(email, plan);
+      const who = await whoIsIt();
+      if (!who) throw new Error("Google didn't say who is signed in. Check your connection and try again.");
+      await startCheckout(who, plan);
     } catch (e: any) {
-      setUpgradeError(String((e && e.message) || e));
+      if (run === runRef.current) setUpgradeError(String((e && e.message) || e));
     }
   }
 
@@ -601,10 +620,12 @@ export default function LiveApp() {
   // Who is signed in. If Google doesn't say, keep the name only for the same
   // token: another token can be another person.
   async function loadUser(t: string, sameToken: boolean, live: () => boolean) {
-    const u = await getUserInfo(t);
-    if (!live()) return;
-    setNoUser(!u?.email);
-    if (u?.email || !sameToken) setUser(u);
+    const u = await getSignedInUser(t);
+    if (!live()) return null;
+    if (u || !sameToken) setUser(u);
+    // Nobody to check the plan for, so it is unknown, not free.
+    if (!u && !(sameToken && email)) setPlan("unknown");
+    return u;
   }
 
   // Each connect() run gets an id; a run that is no longer the latest (the
@@ -618,7 +639,6 @@ export default function LiveApp() {
     clearToken(token || undefined);
     setToken(null);
     setUser(null);
-    setNoUser(false);
     setProjects([]);
     setDiag([]);
     setSelected(null);
@@ -938,21 +958,22 @@ export default function LiveApp() {
               onClick={() => setShowUpgrade(true)}
               className="rounded-[10px] border border-accent/40 bg-accent/10 px-[13px] py-2 text-xs font-semibold text-accent transition-colors hover:bg-accent/20"
             >
-              Free plan · Upgrade
+              {plan === "ok" ? "Free plan · Upgrade" : "Upgrade"}
             </button>
           )}
-          {IS_CLOUD && (plan === "unknown" || (noUser && !email)) && (
+          {IS_CLOUD && plan === "checking" && !pro && (
+            <span role="status" className="px-1 text-xs text-faint">
+              Checking your plan…
+            </span>
+          )}
+          {IS_CLOUD && plan === "unknown" && (
             <span
               role="status"
               className="flex max-w-full flex-wrap items-center gap-x-2 rounded-[10px] border border-line3 px-[13px] py-1 text-xs text-muted"
             >
-              Couldn&apos;t confirm your plan
+              {pro ? "Couldn't confirm your plan" : "Already on Pro?"}
               <button
-                onClick={() => {
-                  const run = runRef.current;
-                  if (email) checkPlan(email, true);
-                  else if (token) loadUser(token, true, () => run === runRef.current);
-                }}
+                onClick={confirmPlan}
                 className={`min-h-[28px] font-semibold text-accent hover:underline [@media(pointer:coarse)]:min-h-[40px] ${focusRing}`}
               >
                 Confirm with Google
@@ -2916,8 +2937,8 @@ function Landing({
                 Your Firebase data goes straight to your browser.
               </span>{" "}
               It talks to Google&apos;s APIs itself, with no server of ours in
-              between. Your Google access token never leaves it for our
-              servers. One exception for your numbers: when you press “Analyze
+              between. The Google token that can read your projects
+              never goes to our servers. One exception for your numbers: when you press “Analyze
               this project” with the included AI analyst, that project&apos;s
               summary passes through our server to Google&apos;s Gemini AI.
               We do not store it.
@@ -2930,9 +2951,10 @@ function Landing({
               check your subscription, and useless for anything else.
             </li>
             <li>
-              <span className="font-semibold text-ink">We store one thing:</span>{" "}
-              your email address and which plan you&apos;re on. That&apos;s the
-              entire database.
+              <span className="font-semibold text-ink">What we store:</span>{" "}
+              your email address, your plan (its status, renewal date and
+              Stripe&apos;s reference numbers) and how many AI analyses you used
+              this month. That&apos;s the entire database.
             </li>
             <li>
               <span className="font-semibold text-ink">
@@ -3044,7 +3066,7 @@ function Landing({
             },
             {
               q: "What do you store?",
-              a: "Your email address, your subscription status and how many AI analyses you used this month. Nothing else. Your browser reads your project data straight from Google. Only when you run the included AI analyst does that project's summary pass through our server to Google's Gemini AI. We do not store it.",
+              a: "Your email address, your plan (its status, renewal date and Stripe's reference numbers) and how many AI analyses you used this month. Nothing else. Your browser reads your project data straight from Google. Only when you run the included AI analyst does that project's summary pass through our server to Google's Gemini AI. We do not store it.",
             },
             {
               q: "Why $9 when I could self-host for free?",

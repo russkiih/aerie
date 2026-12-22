@@ -64,7 +64,11 @@ export function getStoredToken(key: string = KEY): string | null {
   return null;
 }
 
+// Goes up at every sign-out, so an answer that arrives after it is dropped.
+let session = 0;
+
 export function clearToken(revokeToken?: string) {
+  session++;
   try {
     localStorage.removeItem(KEY);
     localStorage.removeItem(IDENTITY_KEY);
@@ -88,12 +92,27 @@ export async function getUserInfo(token: string): Promise<UserInfo | null> {
   try {
     const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
       headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(6_000),
     });
     if (!res.ok) return null;
     return (await res.json()) as UserInfo;
   } catch {
     return null;
   }
+}
+
+// Whose token the cached one is, kept with it: after a reload Aerie then knows
+// who is signed in even when Google's user-info call fails.
+export async function getSignedInUser(token: string): Promise<UserInfo | null> {
+  const u = await getUserInfo(token);
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || "null");
+    if (saved?.token === token) {
+      if (!u?.email) return saved.email ? { email: saved.email } : null;
+      localStorage.setItem(KEY, JSON.stringify({ ...saved, email: u.email }));
+    }
+  } catch {}
+  return u?.email ? u : null;
 }
 
 // interactive=false attempts a silent grant (no popup) when the user already
@@ -173,12 +192,14 @@ export async function identityToken(
     if (saved?.token && saved.exp > Date.now() && sameEmail(saved.email, email))
       return saved.token;
   } catch {}
+  const started = session;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), interactive ? CLICK_WAIT_MS : SILENT_WAIT_MS);
   });
   try {
-    return await Promise.race([mintIdentityToken(email, interactive), deadline]);
+    const token = await Promise.race([mintIdentityToken(email, interactive), deadline]);
+    return session === started ? token : null;
   } catch {
     return null;
   } finally {
@@ -194,6 +215,7 @@ export function clearIdentity() {
 }
 
 async function mintIdentityToken(email: string, interactive: boolean): Promise<string | null> {
+  const started = session;
   await loadGis();
   if (!window.google?.accounts?.oauth2) return null;
   const resp: any = await new Promise((resolve) => {
@@ -211,7 +233,7 @@ async function mintIdentityToken(email: string, interactive: boolean): Promise<s
   });
   if (!resp?.access_token || !isIdentityOnly(resp.scope)) return null;
   const owner = await getUserInfo(resp.access_token);
-  if (!sameEmail(owner?.email, email)) return null;
+  if (!sameEmail(owner?.email, email) || session !== started) return null;
   try {
     localStorage.setItem(
       IDENTITY_KEY,

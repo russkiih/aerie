@@ -139,7 +139,10 @@ npm install && npm test`.
   and deployed to Firebase Hosting (Spark/free tier — no backend).
 - **Auth + data:** the browser runs Google Identity Services for OAuth and calls
   Google's REST APIs directly with the user's token (`web/lib/oauth.ts`,
-  `web/lib/live.ts`). No server holds tokens or data.
+  `web/lib/live.ts`). No server of ours
+  sees the Google token that can read your projects. The cloud build stores the
+  email, plan and AI analyses used, and passes a project summary to Gemini only
+  when its included analyst is run.
 - **CLI / MCP** (above) are an alternate, owner-side path that runs on your own
   computer: project setup through the Firebase CLI (`core/reader.mjs`), analytics
   straight from Google's APIs (`core/analytics.mjs`).

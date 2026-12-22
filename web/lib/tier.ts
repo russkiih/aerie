@@ -69,6 +69,7 @@ export async function fetchTier(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ googleToken: token }),
+      signal: AbortSignal.timeout(10_000),
     });
     if (r.status === 401) clearIdentity();
     if (!r.ok) return null;
@@ -96,8 +97,9 @@ export async function startCheckout(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ googleToken: token, plan }),
   });
-  if (r.status === 401) clearIdentity();
   const d = await r.json().catch(() => ({}));
+  // Refused token (this endpoint answers 400 for it): ask for a new one next time.
+  if (!r.ok && !d.code && /token|audience|email/i.test(String(d.error || ""))) clearIdentity();
   if (!d.url) {
     // The backend's token errors are accurate but unhelpful to a user — the
     // usual cause is simply the cached Google token ageing out after an hour.
@@ -105,7 +107,7 @@ export async function startCheckout(
     const raw = String(d.error || "");
     throw new Error(
       !d.code && r.status !== 409 && /token|audience|email/i.test(raw)
-        ? "Session expired — reconnect your Google account and try again."
+        ? "Google's confirmation had expired. Try again to confirm it."
         : raw || "Could not start checkout"
     );
   }
