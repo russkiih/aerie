@@ -88,7 +88,7 @@ export interface Brief {
     enoughHistory: boolean;
     enoughVisits: boolean;
     engagedRate: number | null;
-    engaged: { current: number; normal: number | null } | null;
+    engaged: { peopleOnly: boolean; current: number; normal: number | null } | null;
     /** Share of an unusual change made of visits that look automated. */
     automatedShare: number | null;
   };

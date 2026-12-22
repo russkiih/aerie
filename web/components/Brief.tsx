@@ -493,7 +493,7 @@ export function ProjectBrief({
                     normal: change.weeks ? change.normal : null,
                   },
                   ...(change.engaged
-                    ? [{ label: brief.funnel.automated?.users ? "Engaged, not automated" : "Engaged", ...change.engaged }]
+                    ? [{ label: change.engaged.peopleOnly ? "Engaged, not automated" : "Engaged", current: change.engaged.current, normal: change.engaged.normal }]
                     : []),
                 ]}
                 note={

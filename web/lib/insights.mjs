@@ -357,6 +357,19 @@ function readChange(days) {
   };
 }
 
+// The same days with the automated visits taken out. Google gives those per
+// week (the first two earlier weeks as one), so each day gives up its share.
+function withoutAutomated(days, automated) {
+  const ranges = ["cur", "weeks12", "weeks12", "week3", "week4"];
+  const rangeOf = (i) => ranges[Math.floor((days.length - 1 - i) / WEEK_DAYS)];
+  const left = {};
+  for (const range of new Set(ranges)) {
+    const total = sum(days.filter((_, i) => rangeOf(i) === range), (d) => d.visits);
+    left[range] = total ? Math.max(0, 1 - automated(range) / total) : 1;
+  }
+  return days.map((d, i) => ({ ...d, visits: d.visits * (left[rangeOf(i)] ?? 1) }));
+}
+
 // Where the change shows up. A segment only counts when it carries more of the
 // change than its usual share of visits: "desktop fell" explains nothing if
 // desktop is 90% of visits every week.
@@ -397,8 +410,9 @@ function placeRows(report, past) {
     if (!k) continue;
     const source = cleanLabel(dim(r, 0)), city = cleanLabel(dim(r, 1));
     const key = JSON.stringify([source, city]);
-    const row = out.get(key) || { source, city, cur: [0, 0, 0, 0], base: [0, 0, 0, 0] };
+    const row = out.get(key) || { source, city, cur: [0, 0, 0, 0], base: [0, 0, 0, 0], visits: {} };
     for (let i = 0; i < 4; i++) row[k][i] += val(r, i);
+    row.visits[range] = (row.visits[range] || 0) + val(r, 0);
     out.set(key, row);
   }
   return [...out.values()];
@@ -467,7 +481,7 @@ function readAutomated(report, events, totals, totalsKnown) {
         source: r.source, city: r.city, visits: r.cur[0], users: r.cur[3],
         engagedRate: r.cur[1] / r.cur[0], secondsPerVisit: Math.round(r.cur[2] / r.cur[0]),
       })),
-      text: now.length ? `${mostly(now, (r) => r.cur[3])}, about ${Math.round(sum(now, (r) => r.cur[2]) / sum(now, (r) => r.cur[0]))} seconds per visit` : null,
+      text: now.length ? `${mostly(now, (r) => r.cur[3])}, about ${Math.round(sum(now, (r) => r.cur[2]) / sum(now, (r) => r.cur[0]))} second${Math.round(sum(now, (r) => r.cur[2]) / sum(now, (r) => r.cur[0])) === 1 ? "" : "s"} per visit` : null,
     },
   };
 }
@@ -485,6 +499,7 @@ function readWeekly(report, change, past, month) {
   const out = { known: now.length + before.length > 0, visits, normal, engaged: sum(now, (r) => r.cur[1]), normalEngaged: perWeek(1), share: 0, bySource: {} };
   for (const r of now) (out.bySource[r.source] ||= { cur: 0, base: 0 }).cur += r.cur[0];
   for (const r of before) (out.bySource[r.source] ||= { cur: 0, base: 0 }).base += r.base[0];
+  out.inRange = (range) => sum(range === "cur" ? now : before, (r) => r.visits[range] || 0);
   if (change.unusual) out.share = Math.min(1, (visits - normal) / (change.current - change.normal));
   const move = (r) => Math.abs((now.includes(r) ? r.cur[0] : 0) - (before.includes(r) ? r.base[0] / weeks : 0));
   const all = [...new Set([...now, ...before])];
@@ -656,18 +671,15 @@ export function buildBrief(input) {
   for (const key of patchy) rowsBy[key] = rowsBy[key].filter((r) => r.cur > 0 && (r.base > 0 || !change.enoughHistory) && r.label !== "(other)");
   const { month, ...funnel } = readFunnel(b || [], authSignups, authUnread, eventMap, c, days);
   const autoWeek = readWeekly(c?.[1], change, past, month);
-  // Everyone else, judged on their own: automated visits must neither hide
-  // people leaving or arriving nor be blamed for it.
-  const people = autoWeek?.known && change.enoughHistory
-    ? { current: Math.max(0, change.current - autoWeek.visits), normal: Math.max(0, change.normal - autoWeek.normal) } : null;
-  const moved = !!people && people.current + people.normal >= MIN_VISITS &&
-    Math.abs(people.current - people.normal) >= people.normal * 0.3 &&
-    Math.abs(noise(people.current, people.normal, change.weeks)) >= 4;
-  const peopleWay = people && people.current > people.normal ? "up" : "down";
+  // Everyone else, judged by the same rules as the total: automated visits
+  // must neither hide people leaving or arriving nor be blamed for it.
+  const people = autoWeek?.known && change.enoughHistory ? readChange(withoutAutomated(days, autoWeek.inRange)) : null;
+  const moved = !!people?.unusual;
+  const peopleWay = people?.direction;
   // The total tells another story than the people do.
   const masked = moved && (!change.unusual || change.direction !== peopleWay || autoWeek.share >= 0.5);
   const shift = !masked && autoWeek?.share >= 0.5;
-  if (masked) Object.assign(change, { unusual: true, direction: peopleWay, pct: null, late: false });
+  if (masked) Object.assign(change, { unusual: true, direction: peopleWay, pct: null, late: false, score: people.score });
   // With a fair part of the change automated, only sources can be told apart
   // from it; a page or country could be named because of them.
   const mixed = masked || autoWeek?.share >= 0.15;
@@ -758,6 +770,8 @@ export function buildBrief(input) {
   // How good the visits are, next to how many there are.
   const weekly = (list) => sum(list, (d) => d.engaged);
   const engaged = unread ? null : {
+    // false = some of these may be automated visits nobody could tell apart.
+    peopleOnly: !!autoWeek?.known,
     current: Math.max(0, curEngaged - (autoWeek?.engaged || 0)),
     normal: change.enoughHistory
       ? Math.max(0, Math.round(weekly(days.slice(-WEEK_DAYS * (change.weeks + 1), -WEEK_DAYS)) / change.weeks - (autoWeek?.normalEngaged || 0)))
@@ -770,6 +784,8 @@ export function buildBrief(input) {
   if (auto?.users)
     quality.push(`About ${n0(auto.users)} of ${n0(auto.of)} visitors in the last ${FUNNEL_DAYS} days look automated: ${auto.text}. They are still counted in the totals, but left out of the rates.`);
   if (c && !auto) checks.push("Google Analytics did not send enough detail to check for automated visits.");
+  else if (auto?.users && !autoWeek)
+    checks.push("Google Analytics did not send enough detail to tell how many of this week's visits look automated, so this week's change may include them.");
   const window28 = days.slice(-FUNNEL_DAYS);
   if (c && !auto?.users && sum(window28, (d) => d.visits) >= 100 && weekly(window28) / sum(window28, (d) => d.visits) < 0.1)
     checks.push("Almost no visits are engaged. Either most of them are automated or engagement is not being measured; the numbers alone cannot tell which.");
@@ -777,11 +793,12 @@ export function buildBrief(input) {
   // Where it shows up, and what lines up with it. Never "because".
   const likely = [];
   if (silent) likely.push("Either the site is down or the tracking code stopped loading. The numbers alone cannot tell which.");
-  else if (shift) likely.push(`About ${n0(autoWeek.visits)} of this week's visits look automated, normally ${n0(autoWeek.normal)}: ${autoWeek.text}. They last next to no time.`);
+  else if (shift) likely.push(`${autoWeek.visits ? `About ${n0(autoWeek.visits)}` : "None"} of this week's visits look automated, normally ${n0(autoWeek.normal)}: ${autoWeek.text}. Such visits last next to no time.`);
   else if (driver) {
-    likely.push(`${driver.share > 0.5 ? "Most" : "The largest part"} of the change (${p0(driver.share)}) is in ${segment(driver)}: ${n0(driver.current)} this week, normally ${n0(driver.normal)}.`);
+    const gone = mixed && autoWeek.bySource[driver.label];
+    likely.push(`${driver.share > 0.5 ? "Most" : "The largest part"} of the change (${p0(driver.share)}) is in ${segment(driver)}: ${n0(driver.current)} this week, normally ${n0(driver.normal)}${gone ? `, leaving out ${n0(gone.cur)} this week and ${n0(gone.base / change.weeks)} normally that look automated` : ""}.`);
     if (bots) likely.push(`Only ${p0(driver.engagedRate)} of those visits were engaged, against ${p0(usualEngaged)} normally, so they look automated.`);
-  } else if (mixed) likely.push(`About ${n0(autoWeek.visits)} of this week's visits look automated, normally ${n0(autoWeek.normal)}. No single source stands out in the rest.`);
+  } else if (mixed) likely.push(`${autoWeek.visits ? `About ${n0(autoWeek.visits)}` : "None"} of this week's visits look automated, normally ${n0(autoWeek.normal)}. No single source stands out in the rest.`);
   else if (change.unusual && (tooMany.length || patchy.length)) likely.push("Some breakdowns are incomplete, so Aerie cannot say where the change comes from.");
   else if (change.unusual) likely.push("The change is spread across sources, pages, countries and devices, so no single one stands out.");
   if (change.unusual) {
@@ -799,7 +816,7 @@ export function buildBrief(input) {
   const act = (priority, text, evidence) => (action = action || { priority, text, evidence });
   if (status === "nodata") act(15, "Open the site and check that Google Analytics is installed and sending data.", "visits");
   if (silent) act(100, "Open the site now. If it loads, check that the Google Analytics tag is still on the page.", "visits");
-  if (shift) act(change.direction === "up" ? 70 : 60, "Do not act on this change. Judge this week by the engaged visits, because most of the difference looks automated.", "visits");
+  if (shift) act(change.direction === "up" ? 70 : 60, change.direction === "up" ? "If you started an ad or a post this week, open the page it leads to: visitors leave at once. If not, do not act on this rise, because it looks automated." : "Do not act on this change. Judge this week by the engaged visits, because most of the difference looks automated.", "visits");
   if (bots && driver) act(70, `Leave ${segment(driver)} out when you judge this week, and do not act on the rise until those visits show engagement.`, driver.dimension);
   if (change.unusual && change.direction === "down")
     act(85, driver

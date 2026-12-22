@@ -413,7 +413,7 @@ test("growth made of automated visits is not credited to a source", () => {
   assert.equal(b.status, "change");
   assert.equal(b.driver, null);
   assert.match(b.headline, /most of the rise is visits that look automated/);
-  assert.match(b.action.text, /Do not act on this change/);
+  assert.match(b.action.text, /do not act on this rise/);
   assert.match(buildEstateBrief([b]).headline, /D \(mostly visits that look automated\) is up/);
 });
 
@@ -530,4 +530,30 @@ test("a group flagged over the month is flagged in a quiet week too", () => {
   x[1] = { rows: [row(["google", "Rome", "cur"], [4, 2, 240]), row(["(direct)", "Farville", "cur"], [6, 4, 0]), row(["(direct)", "Farville", "weeks12"], [28, 20, 0])] };
   const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 5), {}, {}, {}, {}], [{ rows: [row(["cur"], [52]), row(["base"], [12])] }, {}, {}, {}, {}], x] });
   assert.match(b.quality[0], /do not look automated/);
+});
+
+test("a few automated visits do not turn a normal swing into news", () => {
+  // Quiet weeks of 100, one launch week of 1,000; 10 automated visits in week 3.
+  const x = extra([["google", "Austin", 100, 45, 0.5, 45, 100, 100]]);
+  x[1] = { rows: [
+    row(["google", "Austin", "cur"], [100, 50, 4500]), row(["google", "Austin", "weeks12"], [1100, 550, 49500]),
+    row(["google", "Austin", "week3"], [100, 50, 4500]), row(["google", "Austin", "week4"], [100, 50, 4500]),
+    row(["(direct)", "Farville", "week3"], [10, 0, 0]),
+  ] };
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a > 14 && a <= 21 ? 110 / 7 : a > 7 && a <= 14 ? 1000 / 7 : 100 / 7)), {}, {}, {}, {}], [{ rows: [row(["cur"], [1300]), row(["base"], [400])] }, {}, {}, {}, {}], x] });
+  assert.equal(b.status, "steady");
+});
+
+test("a source left out as automated is not reported as gone", () => {
+  const b = weekly([["google", "Paris", 700, 45, 700, 45], ["newsletter", "Rome", 300, 0, 300, 45]], () => 1000 / 7, [["google", 700, 700], ["newsletter", 300, 300]]);
+  assert.match(b.headline, /do not look automated/);
+  assert.match(b.likely[0], /leaving out 300 this week and 0 normally that look automated/);
+});
+
+test("a week that could not be checked is not called free of automated visits", () => {
+  const x: any[] = extra([["google", "Rome", 100, 100, 0.5, 40, 25, 25], ["(direct)", "Farville", 200, 0, 0.8, 0, 200, 0]]);
+  x[1].metadata = { subjectToThresholding: true };
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 20), {}, {}, {}, {}], [{ rows: [row(["cur"], [300]), row(["base"], [100])] }, {}, {}, {}, {}], x] });
+  assert.equal(b.change.engaged?.peopleOnly, false);
+  assert.ok(b.checks.some((c) => /how many of this week's visits look automated/.test(c)));
 });
