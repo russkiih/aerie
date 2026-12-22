@@ -205,7 +205,19 @@ function readChange(days) {
   const high = n ? Math.max(...known) : 0;
   const enough = n >= 2;
   const big = current + normal >= MIN_VISITS;
-  const z = enough ? noise(current, normal, n) : 0;
+  // How bumpy this project's own days are, compared with the same weekday in
+  // the other weeks. A site whose days swing a lot needs a bigger change
+  // before it counts as unusual.
+  let bumpy = 0;
+  if (enough) {
+    const past = days.slice(-WEEK_DAYS * (n + 1), -WEEK_DAYS);
+    for (let wd = 0; wd < WEEK_DAYS; wd++) {
+      const same = past.filter((_, i) => i % WEEK_DAYS === wd).map((d) => d.visits);
+      const mean = sum(same) / n;
+      bumpy += sum(same, (v) => (v - mean) ** 2) / (n - 1);
+    }
+  }
+  const z = enough ? (current - normal) / Math.sqrt(Math.max(1, normal, bumpy) * (1 + 1 / n)) : 0;
   const p = pct(current, normal);
   let unusual =
     enough && big && Math.abs(z) >= 3 && (current > high || current < low) && Math.abs(p ?? 100) >= 20;
