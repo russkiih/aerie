@@ -66,7 +66,7 @@ const dates = [];
 for (let i = LEN - 1; i >= 0; i--) dates.push(ymd(new Date(Date.now() - i * 86400000)));
 
 const d = {
-  id: "takeoffconvert-prod", name: "TakeoffConvert", number: "100001", prop: "300001",
+  id: "sample-tools-prod", name: "SampleTools", number: "100001", prop: "300001",
   users: 830, docs: 12400, platforms: ["web"], fns: 6, buckets: 1, sites: 1, rtdb: 0,
   series: { active: gen(11, 14, LEN, 1.7), nw: gen(18, 4, LEN, 1.9), ev: gen(24, 90, LEN, 1.6) },
 };
@@ -458,7 +458,7 @@ await ctx.route(/cloudfunctions\.net\/analyst/, async (route) => {
 });
 
 // The project's card in the grid. Its name also appears in the brief above.
-const projectCard = (p, name = "TakeoffConvert") =>
+const projectCard = (p, name = "SampleTools") =>
   p.locator('div[role="button"]').filter({ hasText: name }).first();
 const check = (ok, name) => console.log(ok ? `OK  ${name}` : `MISSING ${name}`);
 
@@ -489,7 +489,7 @@ await page.evaluate(() => {
   localStorage.setItem("aerie_token_v3", JSON.stringify({ token: "mock", exp: Date.now() + 3600000 }));
 });
 await page.reload();
-await page.waitForSelector("text=TakeoffConvert", { timeout: 20000 });
+await page.waitForSelector("text=SampleTools", { timeout: 20000 });
 
 // free-tier gating (cloud builds only: NEXT_PUBLIC_AERIE_CLOUD=1) — fresh
 // accounts land on Free; a locked range opens the upgrade modal; unlocking
@@ -564,7 +564,7 @@ console.log("OK  retry after failure reaches Stripe");
 // load and removes the flake.
 MOCK_TIER = "pro";
 await page.goto(TARGET);
-await page.waitForSelector("text=TakeoffConvert", { timeout: 20000 });
+await page.waitForSelector("text=SampleTools", { timeout: 20000 });
 // Entitlement arrives asynchronously (mint an identity token, then call
 // /tier), so wait for the free pill to clear rather than sampling the instant
 // the projects render — that only ever passed because the mock replied
@@ -759,13 +759,13 @@ await section.screenshot({ path: "live-sources-panels.png" });
 {
   const dp = await ctx.newPage();
   await dp.goto(TARGET);
-  await dp.waitForSelector("text=TakeoffConvert", { timeout: 20000 });
+  await dp.waitForSelector("text=SampleTools", { timeout: 20000 });
 
   // The main page's load already banked a baseline for this origin, so clear
   // it to get a genuine never-seen-before state.
   await dp.evaluate(() => localStorage.removeItem("aerie_user_baselines_v1"));
   await dp.reload();
-  await dp.waitForSelector("text=TakeoffConvert", { timeout: 20000 });
+  await dp.waitForSelector("text=SampleTools", { timeout: 20000 });
   console.log(
     (await dp.getByTitle(/new since you last checked/).count()) === 0
       ? "OK  no delta badge on a first-ever sighting"
@@ -779,7 +779,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
     localStorage.setItem(
       "aerie_user_baselines_v1",
       JSON.stringify({
-        "takeoffconvert-prod": {
+        "sample-tools-prod": {
           baseline: 828,
           lastSeenCount: 828,
           lastSeenDay: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`,
@@ -788,7 +788,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
     );
   });
   await dp.reload();
-  await dp.waitForSelector("text=TakeoffConvert", { timeout: 20000 });
+  await dp.waitForSelector("text=SampleTools", { timeout: 20000 });
   console.log(
     (await dp.getByTitle("2 new since you last checked").count()) > 0
       ? "OK  delta badge shows +2 against yesterday's baseline"
@@ -796,14 +796,14 @@ await section.screenshot({ path: "live-sources-panels.png" });
   );
   await dp
     .locator('div[role="button"]')
-    .filter({ hasText: "TakeoffConvert" })
+    .filter({ hasText: "SampleTools" })
     .first()
     .screenshot({ path: "delta-badge.png" });
 
   // The regression the two-field storage model exists to prevent: refreshing
   // on the same day must not consume the badge.
   await dp.reload();
-  await dp.waitForSelector("text=TakeoffConvert", { timeout: 20000 });
+  await dp.waitForSelector("text=SampleTools", { timeout: 20000 });
   console.log(
     (await dp.getByTitle("2 new since you last checked").count()) > 0
       ? "OK  same-day reload keeps the delta badge"
@@ -869,7 +869,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
   const estate = bp.getByRole("region", { name: "What happened and what to do" });
   // All six: the plan (Pro) loads after the first three free projects show.
   await estate.getByRole("button", { name: /^Show all 6/ }).waitFor({ timeout: 30000 });
-  check((await estate.getByText(/Paper Kites is down.*TakeoffConvert is up/).count()) === 1, "estate brief: headline names what moved");
+  check((await estate.getByText(/Paper Kites is down.*SampleTools is up/).count()) === 1, "estate brief: headline names what moved");
   check((await estate.locator("li").count()) === 5, "estate brief: five rows at first");
   await shot("brief-estate");
   await estate.getByRole("button", { name: /^Show all 6/ }).click();
