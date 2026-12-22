@@ -16,7 +16,8 @@
 //                                     # (serve one with: cd ../web && npx serve out -l 4174)
 //
 // Chromium: set CHROME_PATH to a Chrome/Chromium executable, or let the script
-// auto-detect a Playwright-managed install under ~/AppData/Local/ms-playwright.
+// auto-detect /opt/pw-browsers/chromium or a Playwright-managed install under
+// ~/AppData/Local/ms-playwright.
 import { chromium } from "playwright-core";
 import path from "node:path";
 import os from "node:os";
@@ -24,6 +25,7 @@ import fs from "node:fs";
 
 function findChrome() {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  if (fs.existsSync("/opt/pw-browsers/chromium")) return "/opt/pw-browsers/chromium";
   const root = path.join(os.homedir(), "AppData", "Local", "ms-playwright");
   try {
     for (const dir of fs.readdirSync(root).sort().reverse()) {
@@ -78,6 +80,68 @@ const BD = {
   operatingSystem: [["Linux", 21], ["Windows", 19], ["Android", 14], ["iOS", 6], ["Macintosh", 2]],
 };
 
+// ── insight mocks ───────────────────────────────────────────────────────────
+// Each project describes its week as { dimension: { label: [thisWeek,
+// normalWeek] } }; "source" also sets the totals. `funnel` is { visit, events:
+// { name: [last28, previous28] } }.
+d.brief = {
+  source: { google: [210, 205], "reddit.com": [260, 40], "(direct)": [90, 95] },
+  page: { "/": [180, 170], "/reddit/ai-proposal-generator-for-construction": [270, 60], "/app/estimate": [110, 110] },
+  country: { "United States": [360, 220], "United Kingdom": [130, 70], Australia: [70, 50] },
+  device: { desktop: [330, 200], mobile: [230, 140] },
+  funnel: { visit: [1310, 1190], events: { sign_up: [64, 58], workspace_ready: [31, 25], purchase: [6, 5] } },
+};
+// Everything the app loads. The estate scenario near the end swaps this list.
+let PROJECTS = [d];
+// Properties whose funnel batch answers 500, and ones whose breakdowns do.
+const failBriefs = new Set();
+const failBreakdowns = new Set();
+let hostingReleases = [];
+
+const row = (dimensions, metrics) => ({
+  dimensionValues: dimensions.map((value) => ({ value })),
+  metricValues: metrics.map((v) => ({ value: String(Math.round(v)) })),
+});
+const DIM_KEY = { sessionSource: "source", landingPage: "page", country: "country", deviceCategory: "device" };
+function insightReport(b, r) {
+  const dims = (r.dimensions || []).map((x) => x.name);
+  const events = r.dimensionFilter?.filter.inListFilter.values || [];
+  const wanted = Object.entries(b.funnel.events).filter(([n]) => events.includes(n));
+  const sum = (i) => Object.values(b.source).reduce((s, v) => s + v[i], 0);
+  const metadata = { timeZone: "America/Los_Angeles" };
+  if (dims[0] === "date") {
+    // 35 days ending on the property's yesterday, a gently uneven week.
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: metadata.timeZone }).format(new Date());
+    const wave = [0.9, 1.05, 1.1, 1, 1.05, 0.95, 0.95];
+    const rows = [];
+    for (let i = 35; i >= 1; i--) {
+      const n = (sum(i <= 7 ? 0 : 1) / 7) * wave[i % 7];
+      rows.push(row([ymd(new Date(Date.parse(today) - i * 86400000))], [n, n * 0.6]));
+    }
+    return { metadata, rows };
+  }
+  if (DIM_KEY[dims[0]])
+    return {
+      metadata,
+      // GA4 adds the date range's name as the last dimension.
+      rows: Object.entries(b[DIM_KEY[dims[0]]]).flatMap(([label, [cur, normal]]) => [
+        row([label, "cur"], [cur, cur * 0.6]),
+        row([label, "base"], [normal * 4, normal * 4 * 0.6]),
+      ]),
+    };
+  if (!dims.length)
+    return { rows: [row(["cur"], [b.funnel.visit[0]]), row(["base"], [b.funnel.visit[1]])] };
+  if (dims.join() === "eventName")
+    return { rows: wanted.flatMap(([n, [cur, prev]]) => [row([n, "cur"], [cur]), row([n, "base"], [prev])]) };
+  const share = Object.entries(b.source).map(([s, v]) => [s, v[0] / sum(0)]);
+  if (dims.join() === "firstUserSource")
+    return { rows: share.map(([s, x]) => row([s], [b.funnel.visit[0] * x])) };
+  if (dims.join() === "firstUserSource,eventName")
+    return { rows: share.flatMap(([s, x]) => wanted.map(([n, v]) => row([s, n], [v[0] * x]))) };
+  if (dims[0] === "hostName") return { rows: [row(["app.example.com"], [900])] };
+  throw new Error(`no mock for insight report ${JSON.stringify(r)}`);
+}
+
 const TARGET = process.env.TARGET_URL || "https://aerie-dashboard-app.web.app";
 const CORS = {
   "access-control-allow-origin": "*",
@@ -86,6 +150,9 @@ const CORS = {
 };
 const j = (route, obj) =>
   route.fulfill({ status: 200, contentType: "application/json", headers: CORS, body: JSON.stringify(obj) });
+
+const fail = (route, status, message) =>
+  route.fulfill({ status, contentType: "application/json", headers: CORS, body: JSON.stringify({ error: { message } }) });
 
 const browser = await chromium.launch({ executablePath: EXE, headless: true });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1.5 });
@@ -100,12 +167,16 @@ await ctx.route(/googleapis\.com/, async (route) => {
   if (url.includes("/oauth2/v3/userinfo")) return j(route, { email: "russ@aerie.dev", name: "Russ" });
 
   if (url.startsWith("https://firebase.googleapis.com/v1beta1/projects?"))
-    return j(route, { results: [{ projectId: d.id, projectNumber: d.number, displayName: d.name, state: "ACTIVE" }] });
+    return j(route, { results: PROJECTS.map((p) => ({ projectId: p.id, projectNumber: p.number, displayName: p.name, state: "ACTIVE" })) });
 
   if (url.includes(":searchApps"))
     return j(route, { apps: d.platforms.map((p) => ({ appId: `1:${d.number}:${p}:abc`, displayName: `${d.name} ${p}`, platform: p.toUpperCase() })) });
 
-  if (url.includes("/analyticsDetails")) return j(route, { analyticsProperty: { id: d.prop } });
+  if (url.includes("/analyticsDetails")) {
+    const p = PROJECTS.find((x) => url.includes(`/projects/${x.id}/`)) || d;
+    if (!p.prop) return fail(route, 404, "no Analytics linked");
+    return j(route, { analyticsProperty: { id: p.prop } });
+  }
 
   if (url.includes("identitytoolkit")) {
     const body = JSON.parse(req.postData() || "{}");
@@ -130,6 +201,15 @@ await ctx.route(/googleapis\.com/, async (route) => {
 
   if (url.includes(":batchRunReports")) {
     const body = JSON.parse(req.postData() || "{}");
+    const prop = url.match(/properties\/(\d+)/)?.[1];
+    const isBrief = body.requests?.[0]?.metrics?.[0]?.name !== "activeUsers";
+    if (isBrief) {
+      // Only the funnel half fails: the visits half alone must not be enough.
+      if (failBriefs.has(prop) && !body.requests[0].dimensions) return fail(route, 500, "mock outage");
+      const p = PROJECTS.find((x) => x.prop === prop) || d;
+      return j(route, { reports: body.requests.map((r) => insightReport(p.brief, r)) });
+    }
+    if (failBreakdowns.has(prop)) return fail(route, 500, "mock outage");
     const reports = (body.requests || []).map((r) => {
       const dim = r.dimensions?.[0]?.name;
       const rows = (BD[dim] || []).map(([label, v]) => ({
@@ -149,6 +229,7 @@ await ctx.route(/googleapis\.com/, async (route) => {
   if (url.includes(":runReport")) {
     const body = JSON.parse(req.postData() || "{}");
     if (body.dimensions?.[0]?.name === "eventName") {
+      if (failBreakdowns.has(url.match(/properties\/(\d+)/)?.[1])) return fail(route, 500, "mock outage");
       const events = [["page_view", 526], ["session_start", 180], ["first_visit", 51], ["estimate_created", 34], ["sign_up", 12], ["purchase", 3]];
       return j(route, {
         rows: events.map(([label, v]) => ({
@@ -198,6 +279,7 @@ await ctx.route(/googleapis\.com/, async (route) => {
 
   if (url.includes("cloudfunctions")) return j(route, { functions: Array.from({ length: d.fns }, (_, i) => ({ name: `p/f/fn-${i}` })) });
   if (url.includes("storage.googleapis.com")) return j(route, { items: [{ name: `${d.id}-uploads` }] });
+  if (url.includes("firebasehosting") && url.includes("/releases")) return j(route, { releases: hostingReleases });
   if (url.includes("firebasehosting")) return j(route, { sites: [{ siteId: d.id }] });
   if (url.includes("firebasedatabase")) return j(route, { instances: [] });
 
@@ -373,6 +455,11 @@ await ctx.route(/cloudfunctions\.net\/analyst/, async (route) => {
   });
 });
 
+// The project's card in the grid. Its name also appears in the brief above.
+const projectCard = (p, name = "TakeoffConvert") =>
+  p.locator('div[role="button"]').filter({ hasText: name }).first();
+const check = (ok, name) => console.log(ok ? `OK  ${name}` : `MISSING ${name}`);
+
 // logged-out pass: the landing page (hero, pricing, GitHub CTAs)
 await page.goto(TARGET);
 // Headline and CTA text below track the landing rebuild that moved the
@@ -421,7 +508,7 @@ console.log(
 // the analyst is also Pro-only: on Free, opening a project's detail modal
 // shows the upgrade pitch instead of a BYOK key field — no key input
 // reachable without upgrading first.
-await page.locator("text=TakeoffConvert").first().click();
+await projectCard(page).click();
 await page.waitForSelector("text=Breakdowns", { timeout: 20000 });
 console.log(
   (await page.getByText("included with").count()) > 0 &&
@@ -499,7 +586,7 @@ for (const needle of ["Billing watchdog", "Blaze · pay-as-you-go", "1 spike", "
 }
 await page.screenshot({ path: "watchdog.png", fullPage: true });
 
-await page.locator("text=TakeoffConvert").first().click();
+await projectCard(page).click();
 await page.waitForSelector("text=Breakdowns", { timeout: 20000 });
 
 // AI analyst: Pro tier + no stored BYOK key (Step 2 dropped the localStorage
@@ -724,6 +811,149 @@ await section.screenshot({ path: "live-sources-panels.png" });
   // localStorage is shared across pages on this origin — leave it clean.
   await dp.evaluate(() => localStorage.removeItem("aerie_user_baselines_v1"));
   await dp.close();
+}
+
+// ── weekly brief and funnel ─────────────────────────────────────────────────
+// Its own page and project list: one of each kind, so every state shows.
+{
+  const flat = (n) => ({
+    source: { google: [n, n], "(direct)": [n / 2, n / 2] },
+    page: { "/": [n, n] }, country: { Canada: [n, n] }, device: { mobile: [n, n] },
+  });
+  const many = (a, b, extra) => ({
+    source: { bing: [a, b], google: [120, 118] },
+    page: { "/guides/how-to-fold-a-paper-kite-that-really-flies": [a, b], "/": [120, 118] },
+    country: { Germany: [a * 0.6, b * 0.6], France: [a * 0.4, b * 0.4] },
+    device: { mobile: [a, b], desktop: [120, 118] },
+    ...extra,
+  });
+  PROJECTS = [
+    d,
+    { id: "paper-kites-demo", name: "Paper Kites", number: "2", prop: "300002", brief: many(60, 300, { funnel: { visit: [1500, 1600], events: { sign_up: [90, 96], activate: [40, 44], purchase: [9, 8] } } }) },
+    { id: "north-ledger-demo", name: "North Ledger", number: "3", prop: "300003", brief: { ...flat(200), funnel: { visit: [900, 880], events: {} } } },
+    { id: "tiny-tides-demo", name: "Tiny Tides", number: "4", prop: "300004", brief: { ...flat(6), funnel: { visit: [22, 20], events: {} } } },
+    { id: "blue-lantern-demo", name: "Blue Lantern", number: "5", prop: "300005", brief: { ...flat(320), funnel: { visit: [1200, 1180], events: { sign_up: [150, 149], activate: [70, 71], purchase: [20, 19] } } } },
+    { id: "old-orchard-demo", name: "Old Orchard", number: "6", prop: "300006", brief: { source: {}, page: {}, country: {}, device: {}, funnel: { visit: [0, 0], events: {} } } },
+    { id: "quiet-otter-demo", name: "Quiet Otter", number: "7", prop: "300007", brief: { ...flat(150), funnel: { visit: [600, 590], events: {} } } },
+    { id: "plain-harbor-demo", name: "Plain Harbor", number: "8", prop: null },
+  ];
+  hostingReleases = [
+    { type: "DEPLOY", releaseTime: new Date(Date.now() - 5 * 86400000).toISOString() },
+    { type: "ROLLBACK", releaseTime: new Date(Date.now() - 4 * 86400000).toISOString() },
+  ];
+  failBriefs.add("300007");
+  failBreakdowns.add("300007");
+  const bp = await ctx.newPage();
+  bp.on("pageerror", (e) => console.log("MISSING no page crash:", e.message));
+  const shot = async (name) => {
+    for (const width of [390, 1440]) {
+      await bp.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      await bp.waitForTimeout(250);
+      await bp.screenshot({ path: `${name}-${width}.png` });
+    }
+  };
+  // Nothing may push the page (or the open project window) sideways.
+  const fits = async (name) => {
+    for (const width of [360, 390, 1440]) {
+      await bp.setViewportSize({ width, height: 900 });
+      await bp.waitForTimeout(300); // charts re-measure after a resize
+      const over = await bp.evaluate(() =>
+        [document.documentElement, ...document.querySelectorAll('[role="dialog"]')]
+          .some((e) => e.scrollWidth > e.clientWidth));
+      check(!over, `${name}: no sideways scroll at ${width}px`);
+    }
+  };
+  await bp.goto(TARGET);
+  const estate = bp.getByRole("region", { name: "What happened and what to do" });
+  // All six: the plan (Pro) loads after the first three free projects show.
+  await estate.getByRole("button", { name: /^Show all 6/ }).waitFor({ timeout: 30000 });
+  check((await estate.getByText(/Paper Kites is down.*TakeoffConvert is up/).count()) === 1, "estate brief: headline names what moved");
+  check((await estate.locator("li").count()) === 5, "estate brief: five rows at first");
+  await shot("brief-estate");
+  await estate.getByRole("button", { name: /^Show all 6/ }).click();
+  check((await estate.locator("li").count()) === 6, "estate brief: show all");
+  for (const t of ["Steady", "Too few", "No visits"])
+    check((await estate.getByText(t, { exact: true }).count()) > 0, `estate brief: "${t}" mark`);
+  check((await estate.locator("li").filter({ hasText: "Quiet Otter" }).count()) === 0 &&
+    (await estate.getByText(/Couldn.t read 1 project/).count()) === 1, "failed batch is an error, not a row");
+  check((await estate.getByText(/1 project without Google Analytics/).count()) === 1, "projects without Analytics are counted");
+  await fits("estate");
+
+  await bp.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(TARGET).origin });
+  await estate.getByRole("button", { name: "Ask Claude" }).click();
+  await estate.getByText("Copied. Paste it into Claude").waitFor({ timeout: 5000 });
+  const clip = await bp.evaluate(() => navigator.clipboard.readText());
+  check(clip.includes("Paper Kites") && clip.includes("growth analyst"), "Ask Claude copies the briefs");
+  await bp.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("blocked")); });
+  await estate.getByRole("button", { name: "Ask Claude" }).click();
+  await estate.locator("textarea").waitFor({ timeout: 5000 });
+  check((await estate.locator("textarea").inputValue()).includes("Paper Kites"), "blocked clipboard shows the text instead");
+
+  // A failing project says so in its own window too, then recovers.
+  const dialog = bp.getByRole("dialog");
+  const closeDialog = async () => {
+    await bp.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+  };
+  await projectCard(bp, "Quiet Otter").click();
+  await dialog.getByText(/Couldn.t load this summary/).waitFor({ timeout: 15000 });
+  check((await dialog.getByText(/No visits/).count()) === 0, "failed batch never says no visits");
+  await dialog.getByText(/Couldn.t load pages, sources and events/).waitFor({ timeout: 15000 });
+  check(true, "failed breakdowns show an error line");
+  await shot("brief-failed");
+  await closeDialog();
+  failBriefs.clear();
+  failBreakdowns.clear();
+  await estate.getByRole("button", { name: "Try again" }).click();
+  await estate.getByRole("button", { name: /^Show (all 7|fewer)/ }).waitFor({ timeout: 15000 });
+  check((await estate.getByText(/Couldn.t read/).count()) === 0, "retry recovers the failed project");
+
+  // Project window: brief, evidence, funnel.
+  await estate.locator("li").filter({ hasText: "Paper Kites" }).getByRole("button").click();
+  const week = dialog.getByRole("region", { name: "This week" });
+  const funnel = dialog.getByRole("region", { name: "From visit to paid" });
+  await week.waitFor({ timeout: 15000 });
+  for (const t of [/Visits are down/, /Biggest drop-off/, /Do this next/, /A site release went out/])
+    check((await week.getByText(t).count()) > 0, `project brief: ${t.source}`);
+  await dialog.evaluate((e) => (e.scrollTop = 0));
+  await shot("brief-project");
+  await week.getByRole("button", { name: "See the numbers" }).click();
+  check((await week.locator("table").count()) === 5 &&
+    (await week.getByText("(behind the advice)").count()) === 1, "project brief: evidence tables");
+  await bp.waitForTimeout(700);
+  await shot("brief-evidence");
+  await funnel.scrollIntoViewIfNeeded();
+  await funnel.screenshot({ path: "brief-funnel-1440.png" });
+  await fits("project window");
+  await bp.setViewportSize({ width: 360, height: 800 });
+  await funnel.screenshot({ path: "brief-funnel-360.png" });
+  await closeDialog();
+  await bp.setViewportSize({ width: 390, height: 844 });
+
+  await projectCard(bp, "North Ledger").click();
+  await funnel.waitFor({ timeout: 15000 });
+  check((await funnel.getByText("from Firebase Auth").count()) === 1, "funnel: signups from Firebase Auth");
+  check((await funnel.locator("ol").getByText("not tracked", { exact: true }).count()) === 2, "funnel: not tracked, never 0");
+  await closeDialog();
+
+  // Own event names: saved per account and project, and read again at once.
+  await projectCard(bp).click();
+  await funnel.waitFor({ timeout: 15000 });
+  check((await funnel.locator("li").filter({ hasText: "Activated" }).getByText("not tracked").count()) === 1, "funnel: activation starts not tracked");
+  await funnel.getByRole("button", { name: "Event names" }).click();
+  await funnel.getByLabel("Activated").fill("not a name");
+  await funnel.getByRole("button", { name: "Save" }).click();
+  check((await funnel.getByText(/Check the name for/).count()) === 1, "event names: a bad name is refused");
+  await funnel.getByLabel("Activated").fill("workspace_ready");
+  await funnel.getByRole("button", { name: "Save" }).click();
+  await funnel.locator("li").filter({ hasText: "Activated" }).getByText("31", { exact: true }).waitFor({ timeout: 15000 });
+  check(true, "event names: saved name is used");
+  await funnel.getByRole("button", { name: "Save" }).scrollIntoViewIfNeeded();
+  await shot("brief-event-names");
+  await fits("event names");
+  await bp.evaluate(() =>
+    Object.keys(localStorage).filter((k) => k.startsWith("aerie_event_names")).forEach((k) => localStorage.removeItem(k)));
+  await bp.close();
 }
 
 console.log("DONE");

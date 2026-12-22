@@ -690,7 +690,7 @@ const BREAKDOWN_DIMS = [
 
 // POST an Analytics Data API request with the standard quota-project →
 // property's-own-project fallback used by every GA4 read in this file.
-async function gaPost<T>(token: string, url: string, body: string): Promise<T> {
+export async function gaPost<T>(token: string, url: string, body: string): Promise<T> {
   try {
     return await gfetch<T>(url, token, { method: "POST", quota: true, body });
   } catch (first: any) {
