@@ -670,7 +670,7 @@ test("a collapse behind a rise of very short visits is the news", () => {
   const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[{ rows }, {}, {}, {}, {}], [{ rows: [row(["cur"], [3000])] }, {}, {}, {}, {}], x] });
   assert.match(b.headline, /most of the rise is visits that last next to no time\. Engaged visits fell to 70, from 301 a week before that\.$/);
   assert.match(b.action.text, /^Open the site now/);
-  assert.match(buildEstateBrief([b]).headline, /Engaged visits all but stopped on D/);
+  assert.match(buildEstateBrief([b]).headline, /Engaged visits fell a lot on D/);
 });
 
 // A few regulars can carry most of the time on an app, so steady time does not
@@ -752,7 +752,7 @@ test("people gone behind machines that never record a second", () => {
   assert.match(b.headline, /Engaged visits fell to 0, from 196 a week before that\./);
   assert.match(b.action.text, /^Open the site now and go through it once: it had 0 engaged visits this week, against 196 before,/);
   assert.equal(b.change.engagedFell, true);
-  assert.match(buildEstateBrief([b]).headline, /Engaged visits all but stopped on D/);
+  assert.match(buildEstateBrief([b]).headline, /Engaged visits fell a lot on D/);
 });
 
 test("few people beside many machines: a swing in time is not news", () => {
@@ -791,4 +791,18 @@ test("a long outage behind automated visits stays visible after weeks, and when 
     assert.match(b.headline, /Engaged visits fell to 7, from/, `${gone} ${bots} ${b.headline}`);
     assert.match(b.action.text, /^Open the site now/, `${gone} ${bots}`);
   }
+});
+
+const engagedDays = (f: (week: number, ago: number) => [number, number, number]) => buildBrief({ id: "d", name: "D", now: NOW,
+  reports: [[{ rows: Array.from({ length: 56 }, (_, i) => i + 1).map((a) => row([key(a)], f(Math.ceil(a / 7), a))) }, {}, {}, {}, {}], [{ rows: [row(["cur"], [2500])] }, {}, {}, {}, {}], extra([])] });
+
+test("a quiet week between newsletters or after a launch is not an outage", () => {
+  const quiet: [number, number, number] = [250, 50, 4000], busy: [number, number, number] = [400, 200, 12000];
+  for (const high of [[2, 4, 6, 8], [2, 3], [3, 4], [4, 5]])
+    assert.equal(engagedDays((w) => (high.includes(w) ? busy : quiet)).change.engagedFell, false, `${high}`);
+});
+
+test("machines marked engaged leaving is not an outage", () => {
+  const b = engagedDays((w) => (w === 1 ? [100, 30, 4000] : [400, 280, 4050]));
+  assert.equal(b.change.engagedFell, false);
 });
