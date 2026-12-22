@@ -98,10 +98,11 @@ export function insightRequests(eventMap) {
     {
       requests: [
         {
-          dateRanges: [{ startDate: "35daysAgo", endDate: "yesterday" }],
+          // The brief shows five weeks; the rest tells since when time is measured.
+          dateRanges: [{ startDate: "56daysAgo", endDate: "yesterday" }],
           dimensions: dims("date"),
           metrics: mets("sessions", "engagedSessions", "userEngagementDuration"),
-          limit: 50,
+          limit: 60,
         },
         split("sessionSource"),
         split("landingPage"),
@@ -292,12 +293,30 @@ function dailySeries(report, now) {
   }
   const [y, m, d] = today.split("-").map(Number);
   const days = [];
-  for (let i = WEEK_DAYS * (BASE_WEEKS + 1); i >= 1; i--) {
+  for (let i = FUNNEL_DAYS * 2; i >= 1; i--) {
     const key = new Date(Date.UTC(y, m - 1, d - i)).toISOString().slice(0, 10).replace(/-/g, "");
     days.push({ date: key, visits: got.get(key)?.v || 0, engaged: got.get(key)?.e || 0, seconds: got.get(key)?.s || 0 });
   }
+  return markUntimed(days);
+}
+
+// Marks the days on which time on the page was not being measured: a run of
+// days with visits and not one second, longer than chance would give on this
+// site. A site with few people among many machines has such days by nature.
+function markUntimed(days) {
+  const busy = days.filter((d) => d.visits > 0);
+  const timed = busy.filter((d) => d.seconds > 0).length;
+  for (let i = 0; i < busy.length; ) {
+    let j = i;
+    while (j < busy.length && !busy[j].seconds) j++;
+    const run = j - i, others = busy.length - run;
+    const chance = (others - timed + 0.5) / (others + 1);
+    if (run && (!timed || chance ** run * busy.length < 0.05)) for (const d of busy.slice(i, j)) d.untimed = true;
+    i = j + 1;
+  }
   return days;
 }
+const timeGap = (days) => days.some((d) => d.untimed);
 
 const sum = (a, f = (x) => x) => a.reduce((s, x) => s + f(x), 0);
 const pct = (a, b) => (b > 0 ? ((a - b) / b) * 100 : null);
@@ -500,9 +519,12 @@ function sparedPlaces(rows, events) {
 
 // People in the last 28 days, and the 28 before, who look automated. null when
 // Google did not send enough to tell.
-function readAutomated(report, events, totals, totalsKnown) {
+function readAutomated(report, events, totals, totalsKnown, days) {
+  // Without time on the page, people look just like machines.
+  if (timeGap(days.slice(-FUNNEL_DAYS))) return null;
+  const blind = timeGap(days.slice(0, -FUNNEL_DAYS));
   if (!report || !totalsKnown || cutOff(report, true) || cutOff(events, true)) return null;
-  const rows = placeRows(rowsOf(report), ["base"]);
+  const rows = placeRows(rowsOf(report), blind ? [] : ["base"]);
   const spared = sparedPlaces(rows, events);
   const now = flagAutomated(rows, "cur", spared), before = flagAutomated(rows, "base", spared);
   if (withheld(report) && !now.length) return null;
@@ -512,6 +534,7 @@ function readAutomated(report, events, totals, totalsKnown) {
   const bySource = Object.create(null);
   for (const r of now) bySource[r.source] = (bySource[r.source] || 0) + r.cur[3];
   return {
+    blind,
     untimed: sum(rows, (r) => r.cur[0]) >= 100 && sum(rows, (r) => r.cur[2]) / sum(rows, (r) => r.cur[0]) < 3,
     bySource,
     // Counted the same way in both periods, for comparing the two.
@@ -526,11 +549,6 @@ function readAutomated(report, events, totals, totalsKnown) {
     },
   };
 }
-
-// Three days in a row with visits and not one second on the page: time was not
-// being measured then (or almost everyone left at once), so nothing that rests
-// on time can be compared with those days.
-const timeGap = (days) => days.some((_, i) => i >= 2 && days.slice(i - 2, i + 1).every((d) => d.visits >= 5 && !d.seconds));
 
 // Total time on the site barely counts visits that leave at once, whoever makes
 // them, so it shows what the number of visits can hide. `fell` needs a week
@@ -600,7 +618,7 @@ function readFunnel(reports, authSignups, authUnread, eventMap, extra, days) {
   const rows = splitRows(events, String);
   const { picked, comparable } = pickEvents(rows, eventMap);
   const gaps = cutOff(events, true) || withheld(events);
-  const automated = readAutomated(extra?.[0], extra?.[3], t, total(t.cur) != null);
+  const automated = readAutomated(extra?.[0], extra?.[3], t, total(t.cur) != null, days);
   // The first day an event was seen, when that is clearly inside the window
   // and it was never seen before it: tracking began part way through.
   const windowStart = days[days.length - FUNNEL_DAYS + 3].date;
@@ -668,7 +686,7 @@ function readDropoff(funnel) {
   const auto = funnel.automated;
   const s = funnel.steps.filter((x) => x.users != null && !x.since).map((x) =>
     x.key !== "visit" || !auto ? x
-      : { ...x, all: x.users, allPrevious: x.previous, users: x.users - auto.users, previous: x.previous == null ? null : x.previous - auto.previous });
+      : { ...x, all: x.users, allPrevious: x.previous, users: x.users - auto.users, previous: x.previous == null || funnel.month?.blind ? null : x.previous - auto.previous });
   const pairs = [];
   for (let i = 1; i < s.length; i++) {
     const [a, b] = [s[i - 1], s[i]];
@@ -726,7 +744,8 @@ export function buildBrief(input) {
   if ([a, b].some((batch) => !Array.isArray(batch) || batch.length < 5 || batch.some((r) => !r)) ||
     (c && (c.length < 3 || c.some((r) => !r))))
     throw new Error("Google Analytics did not return every report, so no brief can be written.");
-  const days = dailySeries(a?.[0], now);
+  const long = dailySeries(a?.[0], now);
+  const days = long.slice(-WEEK_DAYS * (BASE_WEEKS + 1));
   const change = readChange(days);
   // An empty day in a report Google withheld rows from may not be empty. Then
   // no week can be compared, and this week's count is only a minimum.
@@ -745,7 +764,7 @@ export function buildBrief(input) {
   // it can't explain a change, and only rows seen in both periods are shown.
   const patchy = DIMENSIONS.filter((_, i) => withheld(a[i + 1])).map(([key]) => key);
   for (const key of patchy) rowsBy[key] = rowsBy[key].filter((r) => r.cur > 0 && (r.base > 0 || !change.enoughHistory) && r.label !== "(other)");
-  const { month, ...funnel } = readFunnel(b || [], authSignups, authUnread, eventMap, c, days);
+  const { month, ...funnel } = readFunnel(b || [], authSignups, authUnread, eventMap, c, long);
   const short = readShort(c?.[1], c?.[4], change, month, days);
   const time = unread ? null : readTime(days, change);
   const driver = readDriver(Object.fromEntries(DIMENSIONS.map(([key]) => [key, patchy.includes(key) ? [] : rowsBy[key]])), change);
@@ -843,21 +862,16 @@ export function buildBrief(input) {
     quality.push(`Visitors spent ${duration(time.current)} on the site in total, against ${duration(time.normal)} in a normal week. Automated visits usually add almost nothing to this.`);
   // Far less time on the site, which the number of visits does not show.
   const hidden = !!time?.fell && (status === "steady" || (change.unusual && change.direction === "up"));
-  // More visits, but no more time spent on the site.
-  const hollow = !hidden && !short && change.unusual && change.direction === "up" && !!time && time.current < time.normal * 1.25;
-  // Fewer visits, but as much time as ever: what went away hardly read anything.
-  const held = change.unusual && change.direction === "down" && change.normal >= 100 && time?.current >= time?.normal * 0.9;
+  if (hidden) headline = headline.replace(/^A normal week: ([\d,]+) visits, /, "$1 visits this week, ");
   if (hidden) headline += ` Total time spent on the site fell by ${p0(1 - time.current / time.normal)}.`;
-  else if (hollow) headline += " Total time spent on the site did not grow with it.";
-  else if (held) headline += " Total time spent on the site held up.";
-  if (!unread && change.current && timeGap(days.slice(-WEEK_DAYS * (change.weeks + 1))))
-    checks.push("On some days in these weeks no time on the site was recorded at all, so time is left out of this brief. If you changed the tracking code, that is the likely reason.");
   const auto = funnel.automated;
   if (auto?.users)
     quality.push(`About ${n0(auto.users)} of ${n0(auto.of)} visitors in the last ${FUNNEL_DAYS} days look automated: ${auto.text}. They are still counted in the totals, but left out of the rates.`);
-  if (c && !auto) checks.push("Google Analytics did not send enough detail to check for automated visits.");
+  const gap = timeGap(days);
+  if (gap) checks.push("On some days in the last five weeks no time on the site was recorded at all. If you changed the tracking code, that is the likely reason. Time is left out for now" + (auto ? "." : ", and Aerie cannot tell whether some visits are automated."));
+  else if (c && !auto) checks.push("Google Analytics did not send enough detail to check for automated visits.");
   const window28 = days.slice(-FUNNEL_DAYS);
-  if (month?.untimed && !auto?.users) checks.push("Almost no visits show any time on the page. Either most of them are automated or time is not being measured; the numbers alone cannot tell which.");
+  if (!gap && month?.untimed && !auto?.users) checks.push("Almost no visits show any time on the page. Either most of them are automated or time is not being measured; the numbers alone cannot tell which.");
   else if (c && !auto?.users && sum(window28, (d) => d.visits) >= 100 && weekly(window28) / sum(window28, (d) => d.visits) < 0.1)
     checks.push("Almost no visits are engaged. Either most of them are automated or engagement is not being measured; the numbers alone cannot tell which.");
 
@@ -883,13 +897,14 @@ export function buildBrief(input) {
   // What to do: exactly one thing, most urgent first.
   const wanted = funnelEvents(eventMap);
   let action;
-  const act = (priority, text, evidence) => (action = action || { priority, text, evidence });
+  const act = (priority, text, evidence) => {
+    if (!action || (status !== "nodata" && priority > action.priority)) action = { priority, text, evidence };
+  };
   if (status === "nodata") act(15, "Open the site and check that Google Analytics is installed and sending data.", "visits");
   if (silent) act(100, "Open the site now. If it loads, check that the Google Analytics tag is still on the page.", "visits");
   if (hidden) act(82, `Open the site now and go through it once: total time on it was ${duration(time.current)}, against ${duration(time.normal)} in a normal week, whatever the number of visits says.`, "visits");
   if (bots && short) act(70, "If you started an ad or a post this week, open the page it leads to: visitors leave at once. If not, do not act on this rise, because visits this short are often automated.", "visits");
   if (bots && driver) act(70, `Leave ${segment(driver)} out when you judge this week, and do not act on the rise until those visits show engagement.`, driver.dimension);
-  if (held) act(60, "Check that the pages you care about still get visits. Total time on the site held up, so what went away hardly read anything and there may be nothing to fix.", "visits");
   if (change.unusual && change.direction === "down")
     act(85, driver
       ? driver.dimension === "page" ? `Open “${driver.label}” and check that it loads, still ranks and is still linked.`
@@ -898,14 +913,16 @@ export function buildBrief(input) {
         : `Look at ${segment(driver)} by source to see which link or campaign went quiet.`
       : "Check the site and signup on a phone and a computer, then compare sources below.", driver?.dimension || "source");
   const target = dropoff && step[dropoff.to];
-  if (dropoff?.worse && target.event &&
+  // More visitors alone make a rate fall. A step is only suspect when fewer
+  // people did it, too.
+  const broke = dropoff?.worse && dropoff.toUsers < target.previous * 0.85;
+  if (broke && target.event &&
     (dropoff.toUsers === 0 || (dropoff.to === "signup" && authSignups != null && authSignups >= 10 && target.users < authSignups * 0.7)))
     act(80, `Check that the site still sends “${target.event}”: ${n0(target.previous)} people did it in the 28 days before, ${n0(target.users)} now. If it does, go through that step yourself.`, "funnel");
-  if (dropoff?.worse)
+  if (broke)
     act(80, `Go through “${dropoff.fromLabel}” to “${dropoff.toLabel}” yourself today: it fell from ${p0(dropoff.previousRate)} to ${p0(dropoff.rate)}.`, "funnel");
-  if (hollow) act(66, `Do not act on this rise yet: total time on the site was ${duration(time.current)}, against ${duration(time.normal)} in a normal week. Check where the extra visits come from first.`, "source");
   if (change.unusual && change.direction === "up")
-    act(65, driver && driver.dimension === "source" && driver.label !== "(direct)" ? `Find what is sending people from “${driver.label}” and do more of it this week.`
+    act(65, driver && driver.dimension === "source" && driver.label !== "(direct)" ? `Check in the funnel below whether visitors from “${driver.label}” sign up. If they do, do more of what brought them.`
       : driver?.dimension === "page" ? `Add a clear signup step to “${driver.label}” while people are landing there.`
       : "Check in the funnel below whether the extra visits are signing up before you do more of it.", driver?.dimension || "funnel");
   if ((step.signup.from === "missing" || step.signup.from === "auth") && step.visit.users >= MIN_STEP)
@@ -936,7 +953,7 @@ export function buildBrief(input) {
   if (!change.weeks) Object.assign(publicChange, { normal: null, low: null, high: null, direction: silent ? "down" : "flat" });
   return {
     id, name: cleanLabel(name), status, headline, quality, likely, bots,
-    change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null, engaged, shortShare: short ? short.share : null, timeFell: hidden, flatTime: hollow || held },
+    change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null, engaged, shortShare: short ? short.share : null, timeFell: hidden },
     driver: driver && { dimension: driver.dimension, label: driver.label, current: driver.current, normal: driver.normal, share: driver.share },
     funnel, dropoff, action, checks,
     evidence: { days: days.map(({ date, visits }) => ({ date, visits: unread && !visits ? null : visits })), ...evidence },
@@ -983,7 +1000,7 @@ export function buildEstateBrief(briefs) {
   else {
     const names = (way) => moved.filter((b) => b.change.direction === way).map((b) =>
       b.change.shortShare ? `${b.name} (mostly visits that last next to no time)`
-        : b.change.flatTime ? `${b.name} (but not the time spent on the site)` : b.name);
+        : b.name);
     const up = names("up"), down = names("down");
     headline = [down.length && `${down.join(", ")} ${down.length > 1 ? "are" : "is"} down`, up.length && `${up.join(", ")} ${up.length > 1 ? "are" : "is"} up`]
       .filter(Boolean).join("; ") + " against a normal week.";

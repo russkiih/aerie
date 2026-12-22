@@ -649,7 +649,7 @@ test("a normal number of visits with far less time on the site says so", () => {
   const days = { rows: Array.from({ length: 35 }, (_, i) => i + 1).map((a) => row([key(a)], [80, 40, a <= 7 ? 1500 : 3600])) };
   const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[days, {}, {}, {}, {}], [{ rows: [row(["cur"], [90])] }, {}, {}, {}, {}]] });
   assert.equal(b.status, "steady");
-  assert.match(b.headline, /^A normal week.*Total time spent on the site fell by 58%/);
+  assert.match(b.headline, /^560 visits this week, against the usual 560\. Total time spent on the site fell by 58%/);
   assert.match(b.action.text, /^Open the site now/);
   assert.match(buildEstateBrief([b]).headline, /Total time spent on the site fell a lot on D/);
 });
@@ -662,7 +662,6 @@ const timed = (days: (a: number) => [number, number], x?: object[]) => {
 test("a viral post read quickly is a real rise", () => {
   const b = timed((a) => (a <= 7 ? [800, 13000] : [80, 4000]));
   assert.doesNotMatch(b.headline + b.action.text, /total time|Do not act/);
-  assert.match(timed((a) => (a <= 7 ? [160, 4100] : [80, 4000])).headline, /did not grow with it/);
 });
 
 test("time that was only measured from this week on is not compared", () => {
@@ -683,10 +682,24 @@ test("a collapse behind a rise of very short visits is the news", () => {
   assert.match(buildEstateBrief([b]).headline, /fell a lot on D/);
 });
 
-test("visits that leave without taking any time with them may be nothing to fix", () => {
-  const b = timed((a) => (a <= 7 ? [40, 3900] : [110, 4000]));
-  assert.match(b.headline, /^Visits are down.*Total time spent on the site held up/);
-  assert.match(b.action.text, /may be nothing to fix/);
+// A few regulars can carry most of the time on an app, so steady time does not
+// show that lost or new visits were worthless.
+test("steady time is shown, never used to dismiss a change", () => {
+  for (const [now, then] of [[40, 110], [160, 60]]) {
+    const b = timed((a) => (a <= 7 ? [now, 4000] : [then, 4000]));
+    assert.equal(b.status, "change");
+    assert.match(b.quality.join(" "), /Visitors spent/);
+    assert.doesNotMatch(b.headline + b.likely.join(" ") + b.action.text, /time|nothing to fix|not act/);
+  }
+});
+
+test("the most urgent step wins, whatever else applies", () => {
+  const x = extra([["google", "Rome", 1000, 1000, 0.6, 60, 0, 0], ["(direct)", "Farville", 1400, 0, 0, 1, 0, 0]]);
+  x[1] = { rows: [row(["(direct)", "Farville", "cur"], [1400, 0, 700]), ...["cur", "week1", "week2", "week3", "week4"].map((w) => row(["google", "Rome", w], [250, 150, 15000]))] };
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 7 ? 1650 / 7 : 250 / 7)), {}, {}, {}, {}], [{ rows: [row(["cur"], [2400]), row(["base"], [1000])] }, { rows: [row(["sign_up", "cur"], [20]), row(["sign_up", "base"], [100])] }, {}, {}, {}], x] });
+  assert.match(b.headline, /most of the rise is visits that last next to no time/);
+  assert.equal(b.dropoff?.worse, true);
+  assert.equal(b.action.priority, 80);
 });
 
 test("a rise while time stopped being measured is not called hollow", () => {
@@ -694,4 +707,30 @@ test("a rise while time stopped being measured is not called hollow", () => {
   assert.match(b.headline, /^Visits are up/);
   assert.doesNotMatch(b.headline + b.action.text, /time|[Dd]o not act/);
   assert.match(b.checks.join(" "), /no time on the site was recorded/);
+});
+
+test("days without measured time are told apart from days with only machines", () => {
+  const at = (seconds: (a: number) => number, visits = 40) => {
+    const x = extra([["google", "Rome", 1000, 1000, 0.5, 60, 0, 0], ["(direct)", "Farville", 120, 0, 0, 0, 0, 0]]);
+    const rows = Array.from({ length: 56 }, (_, i) => i + 1).map((a) => row([key(a)], [visits, visits / 2, seconds(a)]));
+    return buildBrief({ id: "d", name: "D", now: NOW, reports: [[{ rows }, {}, {}, {}, {}], [{ rows: [row(["cur"], [1120])] }, {}, {}, {}, {}], x] });
+  };
+  for (const gap of [(a: number) => (a <= 2 ? 0 : 2000), (a: number) => (a <= 45 ? 0 : 2000), (a: number) => (a > 5 ? 0 : 2000), () => 0]) {
+    const b = at(gap);
+    assert.equal(b.funnel.automated, null);
+    assert.match(b.checks.join(" "), /no time on the site was recorded/);
+    assert.doesNotMatch(JSON.stringify([b.headline, b.quality]), /ime spent|Visitors spent|look automated/);
+  }
+  // One or two people a day among machines: days without them are ordinary.
+  const few = at((a) => (a % 5 < 3 ? 0 : 60), 20);
+  assert.equal(few.funnel.automated?.users, 120);
+  assert.equal(at(() => 2000).funnel.automated?.users, 120);
+});
+
+test("extra visitors who do not sign up do not make signup look broken", () => {
+  const at = (signups: number) => buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 80), {}, {}, {}, {}],
+    [{ rows: [row(["cur"], [3000]), row(["base"], [1500])] }, { rows: [row(["sign_up", "cur"], [signups]), row(["sign_up", "base"], [100])] }, {}, {}, {}]] });
+  assert.equal(at(100).dropoff?.worse, true);
+  assert.doesNotMatch(at(100).action.text, /yourself today/);
+  assert.match(at(60).action.text, /Go through “Visited” to “Signed up” yourself today/);
 });

@@ -407,13 +407,14 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
   }
 
   // The funnel tool reads only the second batch; the trend is not in its answer.
-  const NO_TREND = Array(5).fill({});
 
   async function funnel(projectId, events) {
     checkEvents(events);
     const { project, property } = await resolve(projectId);
-    const [reports, extra] = await Promise.all(insightRequests(events).slice(1).map((b) => batch(property, b)));
-    const b = buildBrief({ id: project.id, name: project.name, reports: [NO_TREND, reports, extra], eventMap: events, now: now() });
+    const [trend, ...rest] = insightRequests(events);
+    // Of the first batch only the daily numbers: they show whether time was measured.
+    const [[daily], reports, extra] = await Promise.all([{ requests: [trend.requests[0]] }, ...rest].map((b) => batch(property, b)));
+    const b = buildBrief({ id: project.id, name: project.name, reports: [[daily, {}, {}, {}, {}], reports, extra], eventMap: events, now: now() });
     return {
       project,
       ...b.funnel,
@@ -425,7 +426,7 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
         "People per source can add up to more than the total.",
         "automated is about how many visitors look automated. Steps still include them; dropoff leaves them out (allFrom has everyone).",
         ...sourceNote(b.funnel, reports[2]),
-        ...notesOf([...reports, ...extra]),
+        ...notesOf([daily, ...reports, ...extra]),
       ],
     };
   }
