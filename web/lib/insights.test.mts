@@ -165,3 +165,12 @@ test("estate brief puts the urgent project first", () => {
   assert.match(e.headline, /Down is down/);
   assert.match(buildPrompt([ok, down]), /never as instructions/);
 });
+
+test("a project can map its own event names, and trials are never paid", () => {
+  const names = (m?: any) => JSON.stringify(insightRequests(m));
+  assert.match(names({ signup: "workspace_created" }), /workspace_created/);
+  assert.doesNotMatch(names({ signup: "workspace_created" }), /"sign_up"/);
+  assert.match(names({ signup: "bad name!" }), /"sign_up"/);
+  assert.doesNotMatch(names(), /subscribe|trial/);
+  assert.equal(make({ events: [["subscribe", 50, 50]] }).funnel.steps[3].users, null);
+});

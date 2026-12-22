@@ -23,9 +23,25 @@ export const MIN_STEP = 30;
 export const FUNNEL_EVENTS = {
   signup: ["sign_up", "signup", "sign_up_completed", "signup_completed", "user_signup", "account_created"],
   activation: ["activate", "activated", "activation", "first_value", "onboarding_complete"],
-  paid: ["purchase", "in_app_purchase", "subscribe", "subscription_started", "checkout_completed", "payment_succeeded"],
+  // Real payments only. Names like "subscribe" or "checkout_completed" are left
+  // out on purpose: they also fire for free trials.
+  paid: ["purchase", "in_app_purchase", "payment_succeeded"],
 };
-const ALL_EVENTS = Object.values(FUNNEL_EVENTS).flat();
+const EVENT_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+
+/**
+ * Event names to look for per step. `map` lets a project name its own event
+ * for a step ({ signup: "workspace_created" }), so nobody has to rename
+ * anything. A mapped name replaces the defaults for that step.
+ */
+export function funnelEvents(map) {
+  const out = {};
+  for (const [step, names] of Object.entries(FUNNEL_EVENTS)) {
+    const own = map?.[step];
+    out[step] = typeof own === "string" && EVENT_NAME.test(own) ? [own] : names;
+  }
+  return out;
+}
 const STEP_LABELS = { visit: "Visited", signup: "Signed up", activation: "Activated", paid: "Paid" };
 const STEP_KEYS = ["visit", "signup", "activation", "paid"];
 
@@ -40,12 +56,15 @@ const dims = (...names) => names.map((name) => ({ name }));
 const mets = dims;
 const bySessions = [{ metric: { metricName: "sessions" }, desc: true }];
 const byUsers = [{ metric: { metricName: "totalUsers" }, desc: true }];
-const funnelOnly = {
-  filter: { fieldName: "eventName", inListFilter: { values: ALL_EVENTS } },
-};
 
 /** Two batchRunReports bodies (GA4 allows five reports per batch). */
-export function insightRequests() {
+export function insightRequests(eventMap) {
+  const funnelOnly = {
+    filter: {
+      fieldName: "eventName",
+      inListFilter: { values: [...new Set(Object.values(funnelEvents(eventMap)).flat())] },
+    },
+  };
   const split = (name) => ({
     dateRanges: [CUR, BASE],
     dimensions: dims(name),
@@ -274,9 +293,9 @@ function readDriver(rowsBy, change) {
 
 // ── funnel ──────────────────────────────────────────────────────────────────
 
-function pickEvents(rows) {
+function pickEvents(rows, eventMap) {
   const picked = {};
-  for (const [step, names] of Object.entries(FUNNEL_EVENTS)) {
+  for (const [step, names] of Object.entries(funnelEvents(eventMap))) {
     let best = null;
     for (const name of names) {
       const r = rows.find((x) => x.label === name);
@@ -288,11 +307,11 @@ function pickEvents(rows) {
   return picked;
 }
 
-function readFunnel(reports, authSignups) {
+function readFunnel(reports, authSignups, eventMap) {
   const [totals, events, bySource, bySourceEvent] = reports;
   const t = splitRows(totals)[0] || { cur: 0, base: 0 };
   const rows = splitRows(events);
-  const picked = pickEvents(rows);
+  const picked = pickEvents(rows, eventMap);
   const steps = STEP_KEYS.map((key) => {
     if (key === "visit")
       return { key, label: STEP_LABELS[key], users: t.cur, previous: t.base, event: null, from: "analytics" };
@@ -311,9 +330,9 @@ function readFunnel(reports, authSignups) {
     src.set(label, row);
   }
   for (const r of bySourceEvent?.rows || []) {
-    const step = Object.keys(picked).find((k) => picked[k] === dim(r, 1));
     const row = src.get(cleanLabel(dim(r, 0)));
-    if (step && row) row[step] += val(r, 0);
+    if (!row) continue;
+    for (const step of Object.keys(picked)) if (picked[step] === dim(r, 1)) row[step] += val(r, 0);
   }
   const tracked = { signup: !!picked.signup, activation: !!picked.activation, paid: !!picked.paid };
   const sources = [...src.values()]
@@ -369,10 +388,11 @@ const LOCAL_HOST = /^(localhost|127\.|0\.0\.0\.0|\[?::1|10\.|192\.168\.)/;
 /**
  * Build one project's brief.
  * @param input { id, name, reports: [batchA.reports, batchB.reports],
- *   authSignups?: number|null, releases?: string[] (ISO times), now?: number }
+ *   authSignups?: number|null, releases?: string[] (ISO times),
+ *   eventMap?: { signup?, activation?, paid? }, now?: number }
  */
 export function buildBrief(input) {
-  const { id, name, authSignups = null, releases = [], now = Date.now() } = input;
+  const { id, name, authSignups = null, releases = [], eventMap, now = Date.now() } = input;
   const [a, b] = input.reports;
   const days = dailySeries(a?.[0], now);
   const change = readChange(days);
@@ -381,7 +401,7 @@ export function buildBrief(input) {
     country: splitRows(a?.[3]), device: splitRows(a?.[4]),
   };
   const driver = readDriver(rowsBy, change);
-  const funnel = readFunnel(b || [], authSignups);
+  const funnel = readFunnel(b || [], authSignups, eventMap);
   const dropoff = readDropoff(funnel);
   const step = Object.fromEntries(funnel.steps.map((s) => [s.key, s]));
 
@@ -413,7 +433,7 @@ export function buildBrief(input) {
   }
   const missing = funnel.steps.filter((s) => s.key !== "visit" && !s.event);
   if (missing.length)
-    checks.push(`Not tracked yet: ${missing.map((s) => `${s.label.toLowerCase()} (send “${FUNNEL_EVENTS[s.key][0]}”)`).join(", ")}.`);
+    checks.push(`Not tracked yet: ${missing.map((s) => `${s.label.toLowerCase()} (send “${funnelEvents(eventMap)[s.key][0]}”, or tell Aerie which event you use)`).join(", ")}.`);
 
   const anyVisits = days.some((d) => d.visits > 0);
   const status = !anyVisits ? "nodata"

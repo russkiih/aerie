@@ -9,16 +9,17 @@ each sent once, at the moment the thing really happens.
 | Signed up | `sign_up` | A new account has been created. Not on sign-in. | `method`: `google`, `password`, … |
 | Activated | `activate` | The first time this person gets real value. Once per person. | `action`: what they did, e.g. `first_export` |
 | Started paying | `begin_checkout` | The checkout opens. | `plan`, `value`, `currency` |
-| Paid | `purchase` | The first payment succeeds. Not on renewals. | `transaction_id`, `value`, `currency`, `plan` |
+| Paid | `purchase` | The first payment succeeds. Never for a free trial, an "active" status or a renewal. | `transaction_id`, `value`, `currency`, `plan` |
 
 Visits need nothing extra: GA4 records them by itself. `begin_checkout` is
 recorded for later use and is not shown in the funnel yet.
 
 ## Rules
 
-1. **One name per step.** Aerie also recognises common older names (`signup`,
-   `account_created`, `activated`, `subscribe`, …) but uses only one per step, the
-   one with the most people, so sending two never counts anyone twice.
+1. **Already send your own names? Keep them.** Tell Aerie which event means which
+   step (project → Funnel → Event names). Without that, Aerie looks for the names
+   above and a few common ones (`signup`, `account_created`, `activated`, …) and
+   uses only one per step, so sending two never counts anyone twice.
 2. **No personal data.** Never send an email, name, phone number, IP address or
    free text a user typed, in a parameter or in a page address.
 3. **Signup means created.** With Firebase Auth, send it only when

@@ -96,7 +96,10 @@ export interface EstateBrief {
   order: string[];
 }
 
-export function insightRequests(): { requests: object[] }[];
+/** A project's own event name per funnel step; missing steps use the defaults. */
+export type EventMap = Partial<Record<"signup" | "activation" | "paid", string>>;
+export function funnelEvents(map?: EventMap): Record<"signup" | "activation" | "paid", string[]>;
+export function insightRequests(eventMap?: EventMap): { requests: object[] }[];
 export function cleanLabel(raw: unknown): string;
 export function buildBrief(input: {
   id: string;
@@ -104,6 +107,7 @@ export function buildBrief(input: {
   reports: (any[] | undefined)[];
   authSignups?: number | null;
   releases?: string[];
+  eventMap?: EventMap;
   now?: number;
 }): Brief;
 export function buildEstateBrief(briefs: Brief[]): EstateBrief;
