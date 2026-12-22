@@ -687,12 +687,15 @@ function readDropoff(funnel) {
     if (a.users < MIN_STEP || b.users > a.users) continue;
     const rate = b.users / a.users;
     const comparable = a.previous >= MIN_STEP && b.previous != null && b.previous <= a.previous;
-    const previousRate = comparable ? b.previous / a.previous : null;
     // A group can look automated in one period only. That alone must not make
     // a rate fall, so it also has to fall with the group left out of both.
     const [now, before] = a.key === "visit" && funnel.month ? [a.all - funnel.month.either[0], a.allPrevious - funnel.month.either[1]] : [a.users, a.previous];
     const fell = (n, m) => n >= b.users && m >= b.previous && n > 0 && m > 0 && b.users / n < b.previous / m && rateZ(b.users, n, b.previous, m) <= -2.5;
-    const worse = comparable && fell(a.users, a.previous) && fell(now, before);
+    // When that moves the comparison itself, the earlier rate would mislead.
+    const change = comparable && b.previous > 0 && b.users > 0 && now > 0 && before > 0
+      ? (rate / (b.previous / a.previous)) / ((b.users / now) / (b.previous / before)) : 1;
+    const previousRate = comparable && change < 1.5 && change > 1 / 1.5 ? b.previous / a.previous : null;
+    const worse = previousRate != null && fell(a.users, a.previous) && fell(now, before);
     pairs.push({ from: a.key, to: b.key, fromLabel: a.label, toLabel: b.label, fromUsers: a.users, allFrom: funnel.steps.find((x) => x.key === a.key).users, toUsers: b.users, rate, previousRate, worse });
   }
   if (!pairs.length) return null;

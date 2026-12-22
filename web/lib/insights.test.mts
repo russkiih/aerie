@@ -765,6 +765,8 @@ test("two months are only compared when automated visits are left out of both", 
   assert.ok(late.checks.some((x) => /not compared/.test(x)));
   // Last month the same machines stayed just too long to look automated.
   assert.equal(brief(56, [60, 9 * 3200, 80]).dropoff?.worse, false);
+  assert.equal(brief(56, [60, 9 * 3200, 80]).dropoff?.previousRate, null);
   // Measured throughout, and signup really broke.
   assert.equal(brief(56, [60, 3200, 200]).dropoff?.worse, true);
+  assert.equal(brief(56, [60, 3200, 200]).dropoff?.previousRate, 0.125);
 });
