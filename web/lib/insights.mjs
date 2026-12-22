@@ -561,31 +561,6 @@ function readTime(days, change) {
   return normal < 60 ? null : { current, normal };
 }
 
-// Engaged visits mostly gone: what is left when only machines still come. It
-// reads all 56 days. Weeks just before this one that were already this low belong
-// to the same drop; before them it needs three weeks or more, every one of them
-// far better, so that a newsletter every other week is not an alarm.
-function readEngaged(days) {
-  const all = Array.from({ length: days.length / WEEK_DAYS }, (_, w) => days.slice(w * WEEK_DAYS, (w + 1) * WEEK_DAYS));
-  const total = (list, key) => sum(list.flat(), (d) => d[key]);
-  const now = all.pop(), current = total([now], "engaged"), visits = total([now], "visits");
-  // Only whole weeks since the first visit.
-  const first = days.findIndex((d) => d.visits > 0);
-  const weeks = all.slice(Math.ceil(Math.max(0, first) / WEEK_DAYS));
-  const best = weeks.map((w) => total([w], "engaged")).sort((a, b) => b - a)[1] || 0;
-  let end = weeks.length;
-  while (end > 0 && total([weeks[end - 1]], "engaged") < best / 2) end--;
-  const live = weeks.slice(0, end);
-  if (first < 0 || !visits || live.length < 3) return null;
-  const normal = total(live, "engaged") / live.length;
-  if (normal < 30 || current >= normal * (normal < 100 ? 0.3 : 0.4)) return null;
-  if (live.some((w) => total([w], "engaged") < current * 2)) return null;
-  if (current / normal >= 0.6 * (visits / (total(live, "visits") / live.length))) return null;
-  // Machines can carry the engaged mark, too. When they leave, time stays.
-  if (!timeGap([...live.flat(), ...now]) && total([now], "seconds") >= 0.6 * total(live, "seconds") / live.length) return null;
-  return { current, normal };
-}
-
 // Whether an unusual change is mostly visits that last next to no time. This
 // only states what was measured: Google's numbers cannot tell how many of those
 // visits were people, so nothing is said about how people alone moved.
@@ -873,14 +848,11 @@ export function buildBrief(input) {
       ? Math.round(weekly(days.slice(-WEEK_DAYS * (change.weeks + 1), -WEEK_DAYS)) / change.weeks)
       : null,
   };
-  const gone = unread ? null : readEngaged(long);
   const quality = [];
   if (engaged && change.current)
-    quality.push(`${n0(engaged.current)} of this week's ${n0(change.current)} visit${change.current === 1 ? " was" : "s were"} engaged (stayed over 10 seconds, saw two pages or did something that counts)${gone ? `, against ${n0(gone.normal)} a week before they fell` : engaged.normal == null ? "" : `, against ${n0(engaged.normal)} in a normal week`}.`);
+    quality.push(`${n0(engaged.current)} of this week's ${n0(change.current)} visit${change.current === 1 ? " was" : "s were"} engaged (stayed over 10 seconds, saw two pages or did something that counts)${engaged.normal == null ? "" : `, against ${n0(engaged.normal)} in a normal week`}.`);
   if (time)
     quality.push(`Visitors spent ${duration(time.current)} on the site in total, against ${duration(time.normal)} in a normal week. Automated visits usually add almost nothing to this.`);
-  // Hardly anyone engaged any more, which the number of visits can hide.
-  if (gone) headline = `${headline.replace(/^A normal week: ([\d,]+) visits, /, "$1 visits this week, ")} Engaged visits fell to ${n0(gone.current)}, from ${n0(gone.normal)} a week before that.`;
   const auto = funnel.automated;
   if (auto?.users)
     quality.push(`About ${n0(auto.users)} of ${n0(auto.of)} visitors in the last ${FUNNEL_DAYS} days look automated: ${auto.text}. They are still counted in the totals, but left out of the rates.`);
@@ -920,7 +892,6 @@ export function buildBrief(input) {
   };
   if (status === "nodata") act(15, "Open the site and check that Google Analytics is installed and sending data.", "visits");
   if (silent) act(100, "Open the site now. If it loads, check that the Google Analytics tag is still on the page.", "visits");
-  if (gone) act(change.unusual && change.direction === "down" ? 90 : 82, `Open the site now and go through it once: it had ${n0(gone.current)} engaged visit${Math.round(gone.current) === 1 ? "" : "s"} this week, against ${n0(gone.normal)} before, whatever the number of visits says. If it works, check whether the tracking code changed.`, "visits");
   if (bots && short) act(70, "If you started an ad or a post this week, open the page it leads to: visitors leave at once. If not, do not act on this rise, because visits this short are often automated.", "visits");
   if (bots && driver) act(70, `Leave ${segment(driver)} out when you judge this week, and do not act on the rise until those visits show engagement.`, driver.dimension);
   // Mostly visits that lasted next to no time, and the rest reads as much as
@@ -977,7 +948,7 @@ export function buildBrief(input) {
   if (!change.weeks) Object.assign(publicChange, { normal: null, low: null, high: null, direction: silent ? "down" : "flat" });
   return {
     id, name: cleanLabel(name), status, headline, quality, likely, bots,
-    change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null, engaged, shortShare: short ? short.share : null, engagedFell: !!gone },
+    change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null, engaged, shortShare: short ? short.share : null },
     driver: driver && { dimension: driver.dimension, label: driver.label, current: driver.current, normal: driver.normal, share: driver.share },
     funnel, dropoff, action, checks,
     evidence: { days: days.map(({ date, visits }) => ({ date, visits: unread && !visits ? null : visits })), ...evidence },
@@ -1029,8 +1000,6 @@ export function buildEstateBrief(briefs) {
     headline = [down.length && `${down.join(", ")} ${down.length > 1 ? "are" : "is"} down`, up.length && `${up.join(", ")} ${up.length > 1 ? "are" : "is"} up`]
       .filter(Boolean).join("; ") + " against a normal week.";
   }
-  const gone = briefs.filter((b) => b.change.engagedFell).map((b) => b.name);
-  if (gone.length) headline = `${moved.length || !comparable.length ? headline : `The number of visits is not unusual on ${plural(comparable.length)}.`} Engaged visits fell a lot on ${gone.join(", ")}.`;
   if (unread) headline += ` Google Analytics held back visit numbers for ${plural(unread)}, so the totals are minimums.`;
   const top = ranked[0] || null;
   return {

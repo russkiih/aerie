@@ -663,14 +663,14 @@ test("time that was only measured from this week on is not compared", () => {
   }
 });
 
-test("a collapse behind a rise of very short visits is the news", () => {
+test("a collapse behind a rise of very short visits keeps both numbers in view", () => {
   const x = extra([["google", "Rome", 2000, 2000, 0.6, 60, 0, 0], ["(direct)", "Farville", 1000, 0, 0, 1, 0, 0]]);
   x[1] = { rows: [row(["google", "Rome", "cur"], [70, 40, 4200]), row(["(direct)", "Farville", "cur"], [1000, 0, 500]), ...["week1", "week2", "week3", "week4"].map((w) => row(["google", "Rome", w], [600, 300, 36000]))] };
   const rows = Array.from({ length: 35 }, (_, i) => i + 1).map((a) => row([key(a)], a <= 7 ? [153, 10, 670] : [86, 43, 5140]));
   const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[{ rows }, {}, {}, {}, {}], [{ rows: [row(["cur"], [3000])] }, {}, {}, {}, {}], x] });
-  assert.match(b.headline, /most of the rise is visits that last next to no time\. Engaged visits fell to 70, from 301 a week before that\.$/);
-  assert.match(b.action.text, /^Open the site now/);
-  assert.match(buildEstateBrief([b]).headline, /Engaged visits fell a lot on D/);
+  assert.match(b.headline, /most of the rise is visits that last next to no time\.$/);
+  assert.ok(b.quality.some((q) => /^70 of this week's 1,071 visits were engaged .* against 301 in a normal week/.test(q)));
+  assert.match(b.action.text, /do not act on this rise/);
 });
 
 // A few regulars can carry most of the time on an app, so steady time does not
@@ -746,21 +746,6 @@ test("very short visits leaving comes after a broken signup, and is not chased",
   assert.match(brief(20).action.text, /yourself today/);
 });
 
-test("people gone behind machines that never record a second", () => {
-  const rows = Array.from({ length: 56 }, (_, i) => i + 1).map((a) => row([key(a)], a <= 7 ? [570, 0, 0] : [627, 28, 1600]));
-  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[{ rows }, {}, {}, {}, {}], [{ rows: [row(["cur"], [2500])] }, {}, {}, {}, {}], extra([["google", "Rome", 200, 230, 0.5, 60, 0, 60]])] });
-  assert.match(b.headline, /Engaged visits fell to 0, from 196 a week before that\./);
-  assert.match(b.action.text, /^Open the site now and go through it once: it had 0 engaged visits this week, against 196 before,/);
-  assert.equal(b.change.engagedFell, true);
-  assert.match(buildEstateBrief([b]).headline, /Engaged visits fell a lot on D/);
-});
-
-test("few people beside many machines: a swing in time is not news", () => {
-  const rows = Array.from({ length: 56 }, (_, i) => i + 1).map((a) => row([key(a)], [45, 1.5, a <= 7 ? 70 : 200]));
-  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[{ rows }, {}, {}, {}, {}], [{}, {}, {}, {}, {}], extra([])] });
-  assert.equal(b.change.engagedFell, false);
-});
-
 test("two months are only compared when automated visits are left out of both", () => {
   const brief = (timedFor: number, base: [number, number, number]) => {
     const rows = Array.from({ length: 56 }, (_, i) => i + 1).map((a) => row([key(a)], [170, 34, a <= timedFor ? 3400 : 0]));
@@ -782,27 +767,4 @@ test("two months are only compared when automated visits are left out of both", 
   assert.equal(brief(56, [60, 9 * 3200, 80]).dropoff?.worse, false);
   // Measured throughout, and signup really broke.
   assert.equal(brief(56, [60, 3200, 200]).dropoff?.worse, true);
-});
-
-test("a long outage behind automated visits stays visible after weeks, and when visits fell too", () => {
-  for (const gone of [7, 12, 14, 18, 21]) for (const bots of [9, 90, 180]) {
-    const rows = Array.from({ length: 56 }, (_, i) => i + 1).map((a) => row([key(a)], a <= gone ? [bots, 1, bots] : [bots + 90, 55, 3600]));
-    const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[{ rows }, {}, {}, {}, {}], [{ rows: [row(["cur"], [2500])] }, {}, {}, {}, {}], extra([])] });
-    assert.match(b.headline, /Engaged visits fell to 7, from/, `${gone} ${bots} ${b.headline}`);
-    assert.match(b.action.text, /^Open the site now/, `${gone} ${bots}`);
-  }
-});
-
-const engagedDays = (f: (week: number, ago: number) => [number, number, number]) => buildBrief({ id: "d", name: "D", now: NOW,
-  reports: [[{ rows: Array.from({ length: 56 }, (_, i) => i + 1).map((a) => row([key(a)], f(Math.ceil(a / 7), a))) }, {}, {}, {}, {}], [{ rows: [row(["cur"], [2500])] }, {}, {}, {}, {}], extra([])] });
-
-test("a quiet week between newsletters or after a launch is not an outage", () => {
-  const quiet: [number, number, number] = [250, 50, 4000], busy: [number, number, number] = [400, 200, 12000];
-  for (const high of [[2, 4, 6, 8], [2, 3], [3, 4], [4, 5]])
-    assert.equal(engagedDays((w) => (high.includes(w) ? busy : quiet)).change.engagedFell, false, `${high}`);
-});
-
-test("machines marked engaged leaving is not an outage", () => {
-  const b = engagedDays((w) => (w === 1 ? [100, 30, 4000] : [400, 280, 4050]));
-  assert.equal(b.change.engagedFell, false);
 });

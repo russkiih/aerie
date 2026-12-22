@@ -92,8 +92,6 @@ export interface Brief {
     engaged: { current: number; normal: number | null } | null;
     /** Share of an unusual change made of visits that last next to no time. */
     shortShare: number | null;
-    /** Engaged visits fell far below every earlier week, while visits fell far less or not at all. */
-    engagedFell: boolean;
   };
   driver: {
     dimension: DimensionKey;

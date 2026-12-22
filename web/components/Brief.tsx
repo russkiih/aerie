@@ -122,11 +122,8 @@ function failReason(detail: string) {
 
 function Mark({ brief }: { brief: Brief }) {
   const up = brief.change.direction === "up";
-  // Hardly any engaged visits behind a normal or higher number of visits.
-  const look = brief.change.engagedFell && !(brief.status === "change" && !up);
   const [text, cls] =
-    look ? ["Look", "bg-[#e5534b]/15 text-[#f0716a]"]
-    : brief.status === "change"
+    brief.status === "change"
       ? up
         ? ["Up", "bg-ok/15 text-ok"]
         : ["Down", "bg-[#e5534b]/15 text-[#f0716a]"]
@@ -138,7 +135,7 @@ function Mark({ brief }: { brief: Brief }) {
     <span
       className={`shrink-0 whitespace-nowrap rounded-full px-[9px] py-[3px] text-[11px] font-semibold ${cls}`}
     >
-      {brief.status === "change" && !look && (
+      {brief.status === "change" && (
         <span aria-hidden="true">{up ? "▲ " : "▼ "}</span>
       )}
       {text}
