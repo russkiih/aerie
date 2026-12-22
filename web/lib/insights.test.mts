@@ -153,6 +153,13 @@ test("labels are stripped of personal data", () => {
   assert.equal(cleanLabel("/r/Ab3dEf6hIj9lMn2pQr5tUv8x"), "/r/[id]");
   assert.equal(cleanLabel("/o/3f2b8c1a-1111-4222-8333-abcdefabcdef"), "/o/[id]");
   assert.equal(cleanLabel("/blog/how-to-price-a-roofing-job-in-2026"), "/blog/how-to-price-a-roofing-job-in-2026");
+  assert.equal(cleanLabel("/u/joe%2540example.com"), "/u/[email]");
+  assert.equal(cleanLabel("/call/415-555-1234"), "/call/[number]");
+  for (const id of ["AbCdEfGhIjKlMnOpQrStUvWxYzAb", "Xk29sLq83mZpQ01aBcDe", "12345678", "aB3-dE5fG7hI9-jK1lM3nO5pQ7r-S9"])
+    assert.equal(cleanLabel(`/users/${id}`), "/users/[id]");
+  for (const ok of ["/pricing", "/tools/profit-margin-calculator", "/firebase-free-tier-limits-in-2026", "/2026/12/22/launch", "facebook.com", "United Kingdom"])
+    assert.equal(cleanLabel(ok), ok);
+  assert.equal(cleanLabel("/blog/2026-12-22-notes"), "/blog/2026-12-22-notes");
   assert.ok(cleanLabel("x ".repeat(200)).length <= 80);
 });
 
@@ -179,12 +186,34 @@ test("a long mapped event name still matches", () => {
   const name = "user_completed_signup_step2";
   const brief = buildBrief({
     id: "d", name: "D", now: NOW, eventMap: { signup: name },
-    reports: [[daily(() => 20)], [
+    reports: [[daily(() => 20), {}, {}, {}, {}], [
       { rows: [row(["cur"], [500]), row(["base"], [500])] },
       { rows: [row([name, "cur"], [40]), row([name, "base"], [40])] },
-      { rows: [row(["google"], [500])] }, { rows: [row(["google", name], [40])] },
+      { rows: [row(["google"], [500])] }, { rows: [row(["google", name], [40])] }, {},
     ]],
   });
   assert.equal(brief.funnel.steps[1].users, 40);
   assert.equal(brief.funnel.sources[0].signup, 40);
+});
+
+test("a renamed event is not reported as signups stopping", () => {
+  const b = make({ events: [["signup", 0, 90], ["sign_up", 60, 0]] });
+  assert.equal(b.funnel.steps[1].users, 60);
+  assert.equal(b.funnel.steps[1].previous, null);
+  assert.notEqual(b.dropoff?.worse, true);
+});
+
+test("a failed batch throws instead of claiming no visits", () => {
+  const ok = [{}, {}, {}, {}, {}];
+  for (const reports of [[undefined, ok], [ok, undefined], [ok, []], undefined] as any[])
+    assert.throws(() => buildBrief({ id: "d", name: "D", reports }), /did not return every report/);
+  const odd = [{ rows: [null] }, {}, {}, {}, {}] as any[];
+  assert.equal(buildBrief({ id: "d", name: "D", reports: [odd, odd] }).status, "nodata");
+});
+
+test("the account total includes projects too new to compare", () => {
+  const fresh = { ...make({ days: (a) => (a <= 5 ? 100 : 0) }), id: "new" };
+  const e = buildEstateBrief([make({}), fresh]);
+  assert.equal(e.total, 640);
+  assert.deepEqual([e.current, e.normal, e.compared], [140, 140, 1]);
 });

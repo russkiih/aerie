@@ -174,22 +174,70 @@ function sumTotals(series: TrafficPoint[]): Omit<TrafficTotals, "activeUsers"> {
   );
 }
 
-// Estate-wide 28-day active users: the sum of each project's unique count (a
-// person using two projects counts in both — GA4 can't dedupe across
-// properties). `value` is null when no project's count is known; `missing` is
-// how many projects with Analytics couldn't be counted.
-export function sumActiveUsers28d(
-  projects: { traffic: LiveTraffic | null }[]
+// "Service not enabled / not configured" is the normal state for projects that
+// don't use Firestore or Auth, not a failed read.
+export function isExpectedError(e: LiveError) {
+  const d = e.detail || "";
+  return (
+    // API disabled / never used
+    /has not been used in project|service_disabled|it is disabled|api is not enabled/i.test(d) ||
+    // Auth not set up on the project
+    /configuration_not_found/i.test(d) ||
+    // Firestore enabled but no database created yet
+    /database \(default\) does not exist|add a cloud datastore or cloud firestore database/i.test(d)
+  );
+}
+
+// Which of a project's numbers failed to load, as opposed to not being used by
+// the project. Without this, a failed read looks like a zero in the totals.
+export interface Unread {
+  users: boolean;
+  documents: boolean;
+  traffic: boolean;
+}
+
+// A sum over projects that admits what it doesn't know. `missing` = projects
+// whose number failed to load. `value` is null when nothing at all is known.
+export function sumKnown<T>(
+  projects: T[],
+  pick: (p: T) => number | null | undefined,
+  failed: (p: T) => boolean | undefined
 ): { value: number | null; missing: number } {
   let value: number | null = null;
   let missing = 0;
-  for (const { traffic } of projects) {
-    if (!traffic) continue;
-    if (traffic.totals.activeUsers === null) missing++;
-    else value = (value ?? 0) + traffic.totals.activeUsers;
+  for (const p of projects) {
+    const n = pick(p);
+    if (n !== null && n !== undefined) value = (value ?? 0) + n;
+    else if (failed(p)) missing++;
   }
-  // No Analytics anywhere is a genuine zero; "unknown" needs a failed read.
+  // Nobody using the service is a genuine zero; "unknown" needs a failed read.
   return { value: value ?? (missing ? null : 0), missing };
+}
+
+// The dashboard's and the export's estate totals, from one place.
+// 28-day active users is the sum of each project's unique count: a person
+// using two projects counts in both, because GA4 can't dedupe across them.
+export function estateTotals(
+  projects: Pick<LiveProject, "userCount" | "firestore" | "traffic" | "unread">[]
+) {
+  return {
+    users: sumKnown(projects, (p) => p.userCount, (p) => p.unread?.users),
+    documents: sumKnown(
+      projects,
+      (p) => p.firestore?.totalDocuments,
+      (p) => p.firestore != null || p.unread?.documents
+    ),
+    active28d: sumKnown(
+      projects,
+      (p) => p.traffic?.totals.activeUsers,
+      (p) => p.traffic != null || p.unread?.traffic
+    ),
+    events28d: sumKnown(
+      projects,
+      (p) => p.traffic?.totals.events,
+      (p) => p.unread?.traffic
+    ),
+  };
 }
 
 export interface LiveProject {
@@ -208,6 +256,7 @@ export interface LiveProject {
     collections: { name: string; count: number | null }[];
   } | null;
   traffic: LiveTraffic | null;
+  unread?: Unread;
 }
 
 const MAX_RETRIES = 2;
@@ -694,13 +743,10 @@ async function gaPost<T>(token: string, url: string, body: string): Promise<T> {
   try {
     return await gfetch<T>(url, token, { method: "POST", quota: true, body });
   } catch (first: any) {
-    try {
-      return await gfetch<T>(url, token, { method: "POST", quota: false, body });
-    } catch (second) {
-      // Without the header Google often answers "API not enabled", which the UI
-      // files under expected noise. Don't let that hide a rate limit / outage.
-      throw /^(429|5\d\d) /.test(String(first?.message)) ? first : second;
-    }
+    // The fallback is for a refused quota project. A rate limit or outage would
+    // only be hammered harder, and hidden behind the fallback's own error.
+    if (/^(429|5\d\d) /.test(String(first?.message))) throw first;
+    return await gfetch<T>(url, token, { method: "POST", quota: false, body });
   }
 }
 
@@ -870,7 +916,16 @@ export async function loadProject(token: string, p: any): Promise<LiveProject> {
   const traffic = propertyId
     ? await fetchTraffic(token, propertyId, p.projectId)
     : null;
+  const failed = (api: string) =>
+    liveErrors.some(
+      (e) => e.api === api && e.project === p.projectId && !isExpectedError(e)
+    );
   return {
+    unread: {
+      users: userCount === null && failed("auth"),
+      documents: firestore === null && failed("firestore"),
+      traffic: traffic === null && (!!propertyId || failed("analytics-link")),
+    },
     id: p.projectId,
     number: p.projectNumber,
     name: p.displayName || p.projectId,

@@ -16,7 +16,8 @@ import {
   fetchProjects,
   loadProject,
   fetchAuthBreakdown,
-  sumActiveUsers28d,
+  estateTotals,
+  isExpectedError,
   yesterdayIn,
   fetchProjectServices,
   fetchTrafficBreakdown,
@@ -179,6 +180,8 @@ const RANGES: TrafficRange[] = [7, 28, 90];
 // Slice a continuous daily series into the current window and the preceding
 // window of equal length (for the comparison line). Slicing by count is robust
 // to any gaps in the aggregated series.
+const knownCompact = (v: number | null) => (v === null ? "—" : compact(v));
+
 function sliceRange<T>(series: T[], range: number) {
   return {
     current: series.slice(-range),
@@ -696,20 +699,8 @@ export default function LiveApp() {
 
   const totals = useMemo(() => {
     const projects = activeProjects;
-    const totalUsers = projects.reduce((s, p) => s + (p.userCount || 0), 0);
+    const known = estateTotals(projects);
     const totalApps = projects.reduce((s, p) => s + p.apps.length, 0);
-    const totalDocs = projects.reduce(
-      (s, p) => s + (p.firestore?.totalDocuments || 0),
-      0
-    );
-    const docsMissing = projects.filter(
-      (p) => p.firestore && p.firestore.totalDocuments === null
-    ).length;
-    const active28d = sumActiveUsers28d(projects);
-    const events = projects.reduce(
-      (s, p) => s + (p.traffic?.totals.events || 0),
-      0
-    );
     // account-wide daily series per metric, summed across every project's GA4
     // data — one continuous series the UI slices to the selected range.
     const acc = {
@@ -757,13 +748,9 @@ export default function LiveApp() {
       0
     );
     return {
-      totalUsers,
       totalApps,
-      totalDocs,
-      docsMissing,
-      active28d,
+      known,
       newUsers,
-      events,
       trafficByMetric,
     };
   }, [activeProjects]);
@@ -945,22 +932,42 @@ export default function LiveApp() {
         />
         <Stat
           label="Users"
-          value={totals.totalUsers.toLocaleString()}
-          sub="across estate"
+          value={totals.known.users.value?.toLocaleString() ?? "—"}
+          sub={
+            totals.known.users.missing
+              ? `${totals.known.users.missing} not loaded`
+              : "across estate"
+          }
           accent
         />
         <Stat
           label="Active"
-          value={totals.active28d.value === null ? "—" : compact(totals.active28d.value)}
+          value={knownCompact(totals.known.active28d.value)}
           sub={
-            totals.active28d.missing
-              ? `28d · ${totals.active28d.missing} not loaded`
+            totals.known.active28d.missing
+              ? `28d · ${totals.known.active28d.missing} not loaded`
               : "28d · sum of projects"
           }
         />
-        <Stat label="Events" value={compact(totals.events)} sub="last 28 days" />
+        <Stat
+          label="Events"
+          value={knownCompact(totals.known.events28d.value)}
+          sub={
+            totals.known.events28d.missing
+              ? `28d · ${totals.known.events28d.missing} not loaded`
+              : "last 28 days"
+          }
+        />
         <Stat label="Apps" value={totals.totalApps} sub="web · iOS · Android" />
-        <Stat label="Documents" value={compact(totals.totalDocs)} sub={totals.docsMissing ? `${totals.docsMissing} not loaded` : "Firestore"} />
+        <Stat
+          label="Documents"
+          value={knownCompact(totals.known.documents.value)}
+          sub={
+            totals.known.documents.missing
+              ? `${totals.known.documents.missing} not loaded`
+              : "Firestore"
+          }
+        />
       </div>
 
       {/* account-wide traffic */}
@@ -1363,24 +1370,6 @@ export default function LiveApp() {
         />
       )}
     </div>
-  );
-}
-
-// "Service not enabled / not configured" is the normal state for projects that
-// don't use Firestore or Auth — not a real failure worth alarming the user.
-function isExpectedError(e: LiveError) {
-  const d = e.detail || "";
-  return (
-    // API disabled / never used
-    /has not been used in project|service_disabled|it is disabled|api is not enabled/i.test(
-      d
-    ) ||
-    // Auth not set up on the project
-    /configuration_not_found/i.test(d) ||
-    // Firestore enabled but no database created yet
-    /database \(default\) does not exist|add a cloud datastore or cloud firestore database/i.test(
-      d
-    )
   );
 }
 
@@ -2255,17 +2244,29 @@ function DetailModal({
                 />
               </div>
             </div>
-            <TimeSeriesChart
-              height={150}
-              data={chartCurrent}
-              compare={chartCompare}
-              compareLabel={`Prev ${range}d`}
-            />
-            <SeriesSummary
-              data={chartCurrent}
-              compare={chartCompare}
-              additive={metric === "signups"}
-            />
+            {chartCurrent.length === 0 ? (
+              // Signups come so fast that even the accounts we read cover
+              // less than one full day.
+              <p className="py-6 text-[12.5px] text-faint">
+                Too many new accounts to chart: the newest{" "}
+                {(breakdown?.read ?? 0).toLocaleString()} cover less than one
+                full day.
+              </p>
+            ) : (
+              <>
+                <TimeSeriesChart
+                  height={150}
+                  data={chartCurrent}
+                  compare={chartCompare}
+                  compareLabel={`Prev ${range}d`}
+                />
+                <SeriesSummary
+                  data={chartCurrent}
+                  compare={chartCompare}
+                  additive={metric === "signups"}
+                />
+              </>
+            )}
             {metric === "active" && t && (
               <Chips
                 className="mt-3 border-t border-line pt-3"

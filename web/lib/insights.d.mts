@@ -88,8 +88,12 @@ export interface Brief {
 }
 export interface EstateBrief {
   headline: string;
+  /** This week's visits across every project. */
+  total: number;
+  /** This week and a normal week, for the `compared` projects only. */
   current: number;
   normal: number;
+  compared: number;
   projects: number;
   moved: number;
   top: { id: string; name: string; action: Brief["action"] } | null;

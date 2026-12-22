@@ -60,12 +60,15 @@ test("a failed total is null and keeps the daily series", async () => {
 test("estate active users: sums known projects and reports missing ones", () => {
   const p = (n: number | null) =>
     ({ traffic: { totals: { activeUsers: n } } }) as any;
-  assert.deepEqual(live.sumActiveUsers28d([p(3), p(null), { traffic: null }]), {
-    value: 3,
-    missing: 1,
-  });
-  assert.equal(live.sumActiveUsers28d([p(null)]).value, null);
-  assert.equal(live.sumActiveUsers28d([]).value, 0);
+  const active = (ps: any[]) => live.estateTotals(ps).active28d;
+  assert.deepEqual(active([p(3), p(null), { traffic: null }]), { value: 3, missing: 1 });
+  assert.equal(active([p(null)]).value, null);
+  assert.equal(active([]).value, 0);
+  // Linked but failed is missing; not linked is not.
+  const failed = { traffic: null, firestore: null, unread: { users: true, documents: true, traffic: true } };
+  assert.deepEqual(active([p(40), failed]), { value: 40, missing: 1 });
+  const all = live.estateTotals([failed] as any[]);
+  for (const t of Object.values(all)) assert.deepEqual(t, { value: null, missing: 1 });
 });
 
 test("days follow the property's timezone, with UTC fallback", () => {

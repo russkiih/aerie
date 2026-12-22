@@ -126,7 +126,18 @@ export function insightRequests(eventMap) {
 
 // ── parsing ─────────────────────────────────────────────────────────────────
 
+// Random ids mix letter case or digits in a way readable slugs do not:
+// "how-to-price-a-job-in-2026" stays, "Xk29sLq83mZpQ01aBcDe" goes.
+function looksLikeId(t) {
+  const lower = /[a-z]/.test(t), upper = /[A-Z]/.test(t), digit = /\d/.test(t);
+  if (lower && upper && digit) return true;
+  if (/[-_]/.test(t)) return false;
+  return t.length >= 24 || (digit && (lower || upper)) || /[a-z][A-Z]{2,}[a-z]|(?:[a-z][A-Z]){4,}/.test(t);
+}
+
 /**
+ * Best effort, not a guarantee: a username such as "/u/john" cannot be told
+ * apart from any other word.
  * Labels (page paths, sources) are written by visitors, so they can hold
  * anything: an email in a URL, control characters, a wall of text. Mask
  * personal data and cap the length before a label is shown or sent on.
@@ -135,22 +146,25 @@ export function cleanLabel(raw) {
   const s = String(raw ?? "")
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, " ")
     .split(/[?#]/)[0]
+    .replace(/%(?:25)+/g, "%")
     .replace(/[^\s/@]+(?:@|%40)[^\s/]+/gi, "[email]")
-    .replace(/[A-Za-z0-9_-]{24,}/g, (m) => (/\d/.test(m) && !/-.*-.*-/.test(m) ? "[id]" : m))
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "[id]")
-    .replace(/\+?\d{9,}/g, "[number]")
+    .replace(/[A-Za-z0-9_-]{16,}/g, (m) => (looksLikeId(m) ? "[id]" : m))
+    .replace(/(^|\/)\d{6,}(?=\/|$)/g, "$1[id]")
+    .replace(/\+?\(?\d[\d\s().-]{6,}\d/g, (m) => (m.replace(/\D/g, "").length >= 9 ? "[number]" : m))
     .trim();
   return (s.length > 80 ? `${s.slice(0, 79)}…` : s) || "(not set)";
 }
 
 const val = (r, i) => Number(r?.metricValues?.[i]?.value || 0);
+const rowsOf = (report) => (report?.rows || []).filter(Boolean);
 const dim = (r, i) => String(r?.dimensionValues?.[i]?.value ?? "");
 
 // Rows of a two-range report: GA4 appends the range name as the last dimension.
 // Event names are the project's own code, matched exactly, so they skip masking.
 function splitRows(report, clean = cleanLabel) {
   const out = new Map();
-  for (const r of report?.rows || []) {
+  for (const r of rowsOf(report)) {
     const n = r.dimensionValues?.length || 0;
     const range = dim(r, n - 1);
     const label = n > 1 ? clean(dim(r, 0)) : "";
@@ -166,7 +180,7 @@ function splitRows(report, clean = cleanLabel) {
 // The daily calendar, oldest first, zero-filled: GA4 leaves out empty days.
 // It ends at yesterday in the property's own time zone.
 function dailySeries(report, now) {
-  const got = new Map((report?.rows || []).map((r) => [dim(r, 0), { v: val(r, 0), e: val(r, 1) }]));
+  const got = new Map(rowsOf(report).map((r) => [dim(r, 0), { v: val(r, 0), e: val(r, 1) }]));
   const zone = report?.metadata?.timeZone || "UTC";
   let today;
   try {
@@ -294,43 +308,44 @@ function readDriver(rowsBy, change) {
 
 // ── funnel ──────────────────────────────────────────────────────────────────
 
+// The name with the most people NOW wins, so a renamed event does not look like
+// signups stopped. When another name for the same step came or went between the
+// two periods, the earlier number is not comparable and is dropped.
 function pickEvents(rows, eventMap) {
   const picked = {};
+  const comparable = {};
   for (const [step, names] of Object.entries(funnelEvents(eventMap))) {
-    let best = null;
-    for (const name of names) {
-      const r = rows.find((x) => x.label === name);
-      const n = r ? r.cur + r.base : 0;
-      if (n > 0 && (!best || n > best.n)) best = { name, n };
-    }
-    picked[step] = best?.name || null;
+    const seen = names.map((name) => rows.find((x) => x.label === name)).filter((r) => r && r.cur + r.base > 0);
+    const best = seen.reduce((b, r) => (!b || r.cur > b.cur || (r.cur === b.cur && r.base > b.base) ? r : b), null);
+    picked[step] = best?.label || null;
+    comparable[step] = !seen.some((r) => r !== best && r.cur > 0 !== r.base > 0);
   }
-  return picked;
+  return { picked, comparable };
 }
 
 function readFunnel(reports, authSignups, eventMap) {
   const [totals, events, bySource, bySourceEvent] = reports;
   const t = splitRows(totals)[0] || { cur: 0, base: 0 };
   const rows = splitRows(events, String);
-  const picked = pickEvents(rows, eventMap);
+  const { picked, comparable } = pickEvents(rows, eventMap);
   const steps = STEP_KEYS.map((key) => {
     if (key === "visit")
       return { key, label: STEP_LABELS[key], users: t.cur, previous: t.base, event: null, from: "analytics" };
     const r = rows.find((x) => x.label === picked[key]);
-    if (r) return { key, label: STEP_LABELS[key], users: r.cur, previous: r.base, event: picked[key], from: "analytics" };
+    if (r) return { key, label: STEP_LABELS[key], users: r.cur, previous: comparable[key] ? r.base : null, event: picked[key], from: "analytics" };
     if (key === "signup" && authSignups != null)
       return { key, label: STEP_LABELS[key], users: authSignups, previous: null, event: null, from: "auth" };
     return { key, label: STEP_LABELS[key], users: null, previous: null, event: null, from: "missing" };
   });
 
   const src = new Map();
-  for (const r of bySource?.rows || []) {
+  for (const r of rowsOf(bySource)) {
     const label = cleanLabel(dim(r, 0));
     const row = src.get(label) || { source: label, visit: 0, signup: 0, activation: 0, paid: 0 };
     row.visit += val(r, 0);
     src.set(label, row);
   }
-  for (const r of bySourceEvent?.rows || []) {
+  for (const r of rowsOf(bySourceEvent)) {
     const row = src.get(cleanLabel(dim(r, 0)));
     if (!row) continue;
     for (const step of Object.keys(picked)) if (picked[step] === dim(r, 1)) row[step] += val(r, 0);
@@ -378,8 +393,8 @@ const p0 = (r) => {
 };
 function segment(d) {
   if (d.dimension === "source")
-    return d.label === "(direct)" ? "direct visits (no source recorded)" : `visits from ${d.label}`;
-  if (d.dimension === "page") return `visits that started on ${d.label}`;
+    return d.label === "(direct)" ? "direct visits (no source recorded)" : `visits from “${d.label}”`;
+  if (d.dimension === "page") return `visits that started on “${d.label}”`;
   if (d.dimension === "country") return `visits from ${d.label}`;
   return `${d.label} visits`;
 }
@@ -394,7 +409,10 @@ const LOCAL_HOST = /^(localhost|127\.|0\.0\.0\.0|\[?::1|10\.|192\.168\.)/;
  */
 export function buildBrief(input) {
   const { id, name, authSignups = null, releases = [], eventMap, now = Date.now() } = input;
-  const [a, b] = input.reports;
+  const [a, b] = input.reports || [];
+  // A failed read must never become "no visits" or "not tracked".
+  if ([a, b].some((batch) => !Array.isArray(batch) || batch.length < 5 || batch.some((r) => !r)))
+    throw new Error("Google Analytics did not return every report, so no brief can be written.");
   const days = dailySeries(a?.[0], now);
   const change = readChange(days);
   const rowsBy = {
@@ -419,7 +437,7 @@ export function buildBrief(input) {
 
   // Checks on the data itself.
   const checks = [];
-  const hosts = (b?.[4]?.rows || []).map((r) => ({ host: dim(r, 0), n: val(r, 0) }));
+  const hosts = rowsOf(b[4]).map((r) => ({ host: dim(r, 0), n: val(r, 0) }));
   const local = sum(hosts.filter((h) => LOCAL_HOST.test(h.host)), (h) => h.n);
   if (local > 0)
     checks.push(`${n0(local)} visits in the last 28 days came from a development machine (localhost). Turn analytics off there so your own testing is not counted.`);
@@ -450,6 +468,8 @@ export function buildBrief(input) {
   else if (silent) headline = `Visits stopped: 0 this week, against ${n0(change.normal)} in a normal week.`;
   else if (status === "change")
     headline = `Visits are ${change.direction} ${n0(Math.abs(change.pct ?? 0))}%: ${n0(change.current)} this week, against ${n0(change.normal)} in a normal week.`;
+  else if (Math.abs(change.pct ?? 0) >= 15)
+    headline = `${n0(change.current)} visits this week, against the usual ${n0(change.normal)}. ${change.late ? "The last day or two may still be arriving." : "That is within this project's normal swings."}`;
   else headline = `A normal week: ${n0(change.current)} visits, against the usual ${n0(change.normal)}.`;
 
   // Where it shows up, and what lines up with it. Never "because".
@@ -476,16 +496,16 @@ export function buildBrief(input) {
   if (bots) act(70, `Leave ${segment(driver)} out when you judge this week, and do not act on the rise until those visits show engagement.`, driver.dimension);
   if (change.unusual && change.direction === "down")
     act(85, driver
-      ? driver.dimension === "page" ? `Open ${driver.label} and check that it loads, still ranks and is still linked.`
-        : driver.dimension === "source" && driver.label !== "(direct)" ? `Check ${driver.label}: did a link, post, ad or ranking there change this week?`
+      ? driver.dimension === "page" ? `Open “${driver.label}” and check that it loads, still ranks and is still linked.`
+        : driver.dimension === "source" && driver.label !== "(direct)" ? `Check “${driver.label}”: did a link, post, ad or ranking there change this week?`
         : driver.dimension === "device" ? `Open the site on ${driver.label} and go through signup once.`
         : `Look at ${segment(driver)} by source to see which link or campaign went quiet.`
       : "Check the site and signup on a phone and a computer, then compare sources below.", driver?.dimension || "source");
   if (dropoff?.worse)
     act(80, `Go through “${dropoff.fromLabel}” to “${dropoff.toLabel}” yourself today: it fell from ${p0(dropoff.previousRate)} to ${p0(dropoff.rate)}.`, "funnel");
   if (change.unusual && change.direction === "up")
-    act(65, driver && driver.dimension === "source" && driver.label !== "(direct)" ? `Find what is sending people from ${driver.label} and do more of it this week.`
-      : driver?.dimension === "page" ? `Add a clear signup step to ${driver.label} while people are landing there.`
+    act(65, driver && driver.dimension === "source" && driver.label !== "(direct)" ? `Find what is sending people from “${driver.label}” and do more of it this week.`
+      : driver?.dimension === "page" ? `Add a clear signup step to “${driver.label}” while people are landing there.`
       : "Check in the funnel below whether the extra visits are signing up before you do more of it.", driver?.dimension || "funnel");
   if (step.signup.from !== "analytics" && step.visit.users >= MIN_STEP)
     act(50, "Send a “sign_up” event when an account is created, so you can see which sources bring real users.", "funnel");
@@ -494,8 +514,9 @@ export function buildBrief(input) {
   if (step.activation.from === "missing" && step.signup.users >= 10)
     act(45, "Send an “activate” event the first time someone gets real value, so you can see who stalls after signup.", "funnel");
   const best = bestSource(funnel);
-  if (best) act(42, `Put more effort into ${best.source}: ${p0(best.rate)} of its visitors sign up, against ${p0(best.rest)} from everywhere else.`, "funnel");
+  if (best) act(42, `Put more effort into “${best.source}”: ${p0(best.rate)} of its visitors sign up, against ${p0(best.rest)} from everywhere else.`, "funnel");
   if (dropoff) act(35, `Work on “${dropoff.fromLabel}” to “${dropoff.toLabel}”: ${n0(dropoff.fromUsers - dropoff.toUsers)} of ${n0(dropoff.fromUsers)} people stop there.`, "funnel");
+  if (status === "steady") act(12, "Nothing needs fixing here this week.", "visits");
   act(10, "Bring in more visitors first. There are too few to learn from changes on the site.", "source");
 
   const evidence = {};
@@ -557,7 +578,12 @@ export function buildEstateBrief(briefs) {
   }
   const top = ranked[0] || null;
   return {
-    headline, current, normal, projects: seen.length, moved: moved.length,
+    headline,
+    // Every project's visits this week.
+    total: sum(seen, (b) => b.change.current),
+    // Like for like: only projects old enough to have a normal week.
+    current, normal, compared: comparable.length,
+    projects: seen.length, moved: moved.length,
     top: top && { id: top.id, name: top.name, action: top.action },
     order: ranked.map((b) => b.id),
   };

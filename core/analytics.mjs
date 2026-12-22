@@ -218,10 +218,6 @@ export function createAnalytics({ getAuth, fetch: fetchImpl = globalThis.fetch, 
       if (name === undefined) continue;
       if (!["signup", "activation", "paid"].includes(step) || !EVENT_NAME.test(name))
         throw new AnalyticsError("INPUT", "Event names must start with a letter and use only letters, numbers and underscores, up to 40 characters.");
-      // The engine masks labels that look like ids. A masked name would never
-      // match and the step would wrongly read as "not tracked".
-      if (cleanLabel(name) !== name)
-        throw new AnalyticsError("INPUT", `The ${step} event name looks like an id, so it is masked and cannot be counted. Leave it out or use a shorter event name.`);
     }
     return events;
   }
@@ -329,11 +325,14 @@ export function createAnalytics({ getAuth, fetch: fetchImpl = globalThis.fetch, 
     };
   }
 
+  // The funnel tool reads only the second batch; the trend is not in its answer.
+  const NO_TREND = Array(5).fill({});
+
   async function funnel(projectId, events) {
     checkEvents(events);
     const { project, property } = await resolve(projectId);
     const reports = await batch(property, insightRequests(events)[1]);
-    const b = buildBrief({ id: project.id, name: project.name, reports: [undefined, reports], eventMap: events, now: now() });
+    const b = buildBrief({ id: project.id, name: project.name, reports: [NO_TREND, reports], eventMap: events, now: now() });
     return {
       project,
       ...b.funnel,

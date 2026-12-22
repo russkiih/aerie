@@ -150,8 +150,6 @@ test("a project's own event names reach the request and the funnel", async () =>
   assert.deepEqual(out.steps.map((s) => s.users), [100, 20, null, null]);
   await analytics.brief("demo-one", { signup: "workspace_created" });
   assert.equal(gaCalls().filter((c) => JSON.stringify(c.body).includes("workspace_created")).length, 2);
-  // A name the engine would mask must be refused, not reported as untracked.
-  assert.equal((await failure(analytics.funnel("demo-one", { signup: "user_completed_signup_step2" }))).code, "INPUT");
 });
 
 test("realtime returns names and counts only", async () => {
