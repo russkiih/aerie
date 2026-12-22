@@ -51,7 +51,10 @@ export interface TrafficPoint {
 }
 
 export interface TrafficTotals {
-  activeUsers: number;
+  // UNIQUE people active in the window, as GA4 counts them. null = that report
+  // failed. Never derive it by adding up daily active users: someone active on
+  // 10 days would count 10 times.
+  activeUsers: number | null;
   newUsers: number;
   events: number;
   views: number;
@@ -73,6 +76,9 @@ export const TRAFFIC_DAYS = 180;
 
 export interface LiveTraffic {
   propertyId: string;
+  // The property's reporting timezone (IANA name) — the calendar `series` is
+  // on. Absent when GA4 didn't return one.
+  timeZone?: string;
   // Totals over the last 28 days — used by the account overview stat cards.
   totals: TrafficTotals;
   // Exactly TRAFFIC_DAYS daily points (or none), oldest→newest, ending at the
@@ -89,6 +95,37 @@ export function ymd(d: Date) {
     `${String(d.getUTCMonth() + 1).padStart(2, "0")}` +
     `${String(d.getUTCDate()).padStart(2, "0")}`
   );
+}
+
+// Timestamp (ms) → YYYYMMDD on `timeZone`'s calendar. Missing or invalid zones
+// fall back to UTC.
+export function dayKeyer(timeZone?: string): (ms: number) => string {
+  let fmt: Intl.DateTimeFormat | null = null;
+  if (timeZone) {
+    try {
+      fmt = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        calendar: "gregory",
+        numberingSystem: "latn",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      });
+    } catch {}
+  }
+  if (!fmt) return (ms) => ymd(new Date(ms));
+  const f = fmt;
+  return (ms) => {
+    const parts: Record<string, string> = {};
+    for (const p of f.formatToParts(new Date(ms))) parts[p.type] = p.value;
+    return `${parts.year}${parts.month}${parts.day}`;
+  };
+}
+
+// The last complete calendar day in `timeZone`. Steps back one calendar date
+// rather than 24 hours, which on a 25-hour DST day can still land on today.
+export function yesterdayIn(timeZone?: string, now: number = Date.now()): string {
+  return nDatesEndingAt(dayKeyer(timeZone)(now), 2)[0];
 }
 
 // Parse a YYYYMMDD key into a UTC Date.
@@ -125,16 +162,34 @@ const ZERO_POINT = (date: string): TrafficPoint => ({
   views: 0,
 });
 
-function sumTotals(series: TrafficPoint[]): TrafficTotals {
-  return series.reduce<TrafficTotals>(
+// Only additive metrics: active users can't be summed across days.
+function sumTotals(series: TrafficPoint[]): Omit<TrafficTotals, "activeUsers"> {
+  return series.reduce(
     (t, p) => ({
-      activeUsers: t.activeUsers + p.activeUsers,
       newUsers: t.newUsers + p.newUsers,
       events: t.events + p.events,
       views: t.views + p.views,
     }),
-    { activeUsers: 0, newUsers: 0, events: 0, views: 0 }
+    { newUsers: 0, events: 0, views: 0 }
   );
+}
+
+// Estate-wide 28-day active users: the sum of each project's unique count (a
+// person using two projects counts in both — GA4 can't dedupe across
+// properties). `value` is null when no project's count is known; `missing` is
+// how many projects with Analytics couldn't be counted.
+export function sumActiveUsers28d(
+  projects: { traffic: LiveTraffic | null }[]
+): { value: number | null; missing: number } {
+  let value: number | null = null;
+  let missing = 0;
+  for (const { traffic } of projects) {
+    if (!traffic) continue;
+    if (traffic.totals.activeUsers === null) missing++;
+    else value = (value ?? 0) + traffic.totals.activeUsers;
+  }
+  // No Analytics anywhere is a genuine zero; "unknown" needs a failed read.
+  return { value: value ?? (missing ? null : 0), missing };
 }
 
 export interface LiveProject {
@@ -147,11 +202,15 @@ export interface LiveProject {
   userCount: number | null;
   firestore: {
     configured: boolean;
-    totalDocuments: number;
+    // null when any collection's count failed: a partial sum would pass off an
+    // undercount (or 0) as the real total.
+    totalDocuments: number | null;
     collections: { name: string; count: number | null }[];
   } | null;
   traffic: LiveTraffic | null;
 }
+
+const MAX_RETRIES = 2;
 
 export async function gfetch<T>(
   url: string,
@@ -165,11 +224,19 @@ export async function gfetch<T>(
   };
   if (init?.quota) headers["X-Goog-User-Project"] = QUOTA_PROJECT;
   let res: Response;
-  try {
-    res = await fetch(url, { ...init, headers });
-  } catch (e: any) {
-    // fetch() only throws on network/CORS failures — no HTTP status available
-    throw new Error(`network/CORS blocked: ${e?.message || e}`);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await fetch(url, { ...init, headers });
+    } catch (e: any) {
+      // fetch() only throws on network/CORS failures — no HTTP status available
+      throw new Error(`network/CORS blocked: ${e?.message || e}`);
+    }
+    // The whole estate loads at once, so per-minute quotas do trip. Back off
+    // briefly and retry rather than turning a real count into "—".
+    if ((res.status !== 429 && res.status !== 503) || attempt >= MAX_RETRIES) break;
+    await new Promise((r) =>
+      setTimeout(r, 500 * 2 ** attempt * (1 + Math.random()))
+    );
   }
   if (!res.ok) {
     const body = await res.text().catch(() => "");
@@ -206,13 +273,37 @@ export async function fetchProjects(token: string) {
   return all.filter((p) => p.state === "ACTIVE" && p.projectId !== QUOTA_PROJECT);
 }
 
+// Read every page of a list endpoint (capped like fetchProjects).
+async function fetchAllPages(
+  token: string,
+  url: string,
+  pick: (data: any) => any[] | undefined,
+  init?: { quota?: boolean }
+): Promise<any[]> {
+  const items: any[] = [];
+  let pageToken = "";
+  for (let page = 0; page < MAX_PROJECT_PAGES; page++) {
+    const sep = url.includes("?") ? "&" : "?";
+    const data = await gfetch<any>(
+      pageToken ? `${url}${sep}pageToken=${encodeURIComponent(pageToken)}` : url,
+      token,
+      init
+    );
+    items.push(...(pick(data) || []));
+    pageToken = data.nextPageToken || "";
+    if (!pageToken) break;
+  }
+  return items;
+}
+
 export async function fetchApps(token: string, projectId: string) {
   try {
-    const data = await gfetch<{ apps?: any[] }>(
+    const items = await fetchAllPages(
+      token,
       `https://firebase.googleapis.com/v1beta1/projects/${projectId}:searchApps?pageSize=100`,
-      token
+      (d) => d.apps
     );
-    return (data.apps || []).map((a) => ({
+    return items.map((a) => ({
       id: a.appId,
       name: a.displayName || a.appId,
       platform: platformOf(a.platform),
@@ -241,82 +332,147 @@ export async function fetchUserCount(token: string, projectId: string) {
 
 // Lazy, on-demand breakdown for a single project's detail view. Pulls user
 // records to compute signups-by-month + sign-in-method mix, aggregates them in
-// memory, and returns ONLY the aggregates — nothing is stored. Capped at one
-// page (500) so large projects never pull the whole table into the browser.
-// The page is the 500 NEWEST accounts (sorted by creation, descending): the
-// API's default order is by user id, i.e. an effectively random sample, which
-// for a 2,000-user project scaled the daily-signups chart down to ~25% of the
-// real numbers. Newest-first keeps recent days complete; when `capped` is
-// true, months/days older than the oldest returned account are incomplete.
+// memory, and returns ONLY the aggregates — nothing is stored.
+// Reads newest-first (the API's default order is by user id, effectively
+// random) a page at a time, until every account is read, the chart's
+// TRAFFIC_DAYS are covered, or AUTH_MAX_PAGES. When it stops early, `capped`
+// is true and days up to `knownAfter` are incomplete.
 export interface AuthBreakdown {
   total: number;
+  // Accounts actually read (newest first); fewer than `total` when capped.
+  read: number;
   capped: boolean;
+  // When capped: the day (YYYYMMDD) of the oldest account read. That day and
+  // everything before it is incomplete. null = every day is known.
+  knownAfter: string | null;
   verified: number;
+  // Anonymous sessions among the accounts read. Not people signing up, so
+  // they're excluded from signupsByMonth / signupsByDay.
+  anonymous: number;
   providers: Record<string, number>;
   signupsByMonth: { month: string; count: number }[];
-  // Daily signup counts keyed as YYYYMMDD (same format as GA4 traffic dates)
-  // so the modal chart can plot signups on the same 7/28/90d axis as traffic.
+  // Daily signup counts keyed as YYYYMMDD on the caller's timezone — pass the
+  // GA4 property's so signups and traffic share one calendar.
   signupsByDay: { date: string; count: number }[];
 }
 
+const AUTH_PAGE = 500; // the API maximum
+const AUTH_MAX_PAGES = 10;
+
+// signInAnonymously() accounts carry no identity at all. Custom-token accounts
+// can look the same but are flagged, and are real signups.
+export function isAnonymousAccount(u: any): boolean {
+  return (
+    !u.providerUserInfo?.length &&
+    !u.email &&
+    !u.phoneNumber &&
+    !u.passwordHash &&
+    !u.customAuth
+  );
+}
+
+// Pure aggregation of the accounts read.
+export function summarizeAccounts(
+  users: any[],
+  total: number,
+  timeZone?: string
+): AuthBreakdown {
+  const dayOf = dayKeyer(timeZone);
+  const providers: Record<string, number> = {};
+  const byMonth: Record<string, number> = {};
+  const byDay: Record<string, number> = {};
+  let verified = 0;
+  let anonymous = 0;
+  let oldest = "";
+  for (const u of users) {
+    const created = Number(u.createdAt);
+    const day = Number.isFinite(created) ? dayOf(created) : "";
+    if (day && (!oldest || day < oldest)) oldest = day;
+    if (isAnonymousAccount(u)) {
+      anonymous++;
+      continue;
+    }
+    const provs = new Set<string>(
+      (u.providerUserInfo || []).map((p: any) => p.providerId).filter(Boolean)
+    );
+    if (provs.size === 0 && u.passwordHash) provs.add("password");
+    provs.forEach((p) => (providers[p] = (providers[p] || 0) + 1));
+    if (u.emailVerified) verified++;
+    if (day) {
+      const m = `${day.slice(0, 4)}-${day.slice(4, 6)}`;
+      byMonth[m] = (byMonth[m] || 0) + 1;
+      byDay[day] = (byDay[day] || 0) + 1;
+    }
+  }
+  const capped = total > users.length;
+  return {
+    total,
+    read: users.length,
+    capped,
+    knownAfter: capped ? oldest || null : null,
+    verified,
+    anonymous,
+    providers,
+    signupsByMonth: Object.keys(byMonth)
+      .sort()
+      .map((month) => ({ month, count: byMonth[month] })),
+    signupsByDay: Object.keys(byDay)
+      .sort()
+      .map((date) => ({ date, count: byDay[date] })),
+  };
+}
+
+// `userCount` is the project's real account total (fetchUserCount). It has to
+// come from the caller: with returnUserInfo:true the API's recordsCount is only
+// the number of accounts in THIS response, so on its own it can never reveal
+// that there are more.
 export async function fetchAuthBreakdown(
   token: string,
-  projectId: string
+  projectId: string,
+  opts: { userCount?: number | null; timeZone?: string } = {}
 ): Promise<AuthBreakdown | null> {
+  // Keyed by id: a signup arriving between pages shifts the offsets and would
+  // otherwise count the account on the page boundary twice.
+  const users = new Map<string, any>();
+  const since = Date.now() - (TRAFFIC_DAYS + 2) * 86_400_000;
+  let complete = false;
   try {
-    const data = await gfetch<{ userInfo?: any[]; recordsCount?: string }>(
-      `https://identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts:query`,
-      token,
-      {
-        method: "POST",
-        quota: true,
-        body: JSON.stringify({
-          returnUserInfo: true,
-          limit: "500",
-          sortBy: "CREATED_AT",
-          order: "DESC",
-        }),
-      }
-    );
-    const users = data.userInfo || [];
-    const total = Number(data.recordsCount ?? users.length);
-    const providers: Record<string, number> = {};
-    const byMonth: Record<string, number> = {};
-    const byDay: Record<string, number> = {};
-    let verified = 0;
-    for (const u of users) {
-      const provs = new Set<string>(
-        (u.providerUserInfo || [])
-          .map((p: any) => p.providerId)
-          .filter(Boolean)
+    for (let page = 0; page < AUTH_MAX_PAGES; page++) {
+      const data = await gfetch<{ userInfo?: any[] }>(
+        `https://identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts:query`,
+        token,
+        {
+          method: "POST",
+          quota: true,
+          body: JSON.stringify({
+            returnUserInfo: true,
+            limit: String(AUTH_PAGE),
+            offset: String(page * AUTH_PAGE),
+            sortBy: "CREATED_AT",
+            order: "DESC",
+          }),
+        }
       );
-      if (provs.size === 0 && u.passwordHash) provs.add("password");
-      provs.forEach((p) => (providers[p] = (providers[p] || 0) + 1));
-      if (u.emailVerified) verified++;
-      const d = new Date(Number(u.createdAt));
-      if (!isNaN(d.getTime())) {
-        const m = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-        byMonth[m] = (byMonth[m] || 0) + 1;
-        const day = ymd(d);
-        byDay[day] = (byDay[day] || 0) + 1;
+      const batch = data.userInfo || [];
+      batch.forEach((u, i) =>
+        users.set(u.localId || `${page * AUTH_PAGE + i}`, u)
+      );
+      // A short page is the last one, whatever the (slightly older) count says.
+      if (batch.length < AUTH_PAGE || users.size === opts.userCount) {
+        complete = true;
+        break;
       }
+      if (Number(batch[batch.length - 1].createdAt) < since) break;
     }
-    return {
-      total,
-      capped: total > users.length,
-      verified,
-      providers,
-      signupsByMonth: Object.keys(byMonth)
-        .sort()
-        .map((month) => ({ month, count: byMonth[month] })),
-      signupsByDay: Object.keys(byDay)
-        .sort()
-        .map((date) => ({ date, count: byDay[date] })),
-    };
   } catch (e) {
     record("auth-breakdown", projectId, e);
-    return null;
+    // A later page failing still leaves the newest accounts usable.
+    if (users.size === 0) return null;
   }
+  const total = complete
+    ? users.size
+    : Math.max(users.size + 1, opts.userCount ?? 0);
+  return summarizeAccounts(Array.from(users.values()), total, opts.timeZone);
 }
 
 // Run `fn` over `items` with at most `limit` calls in flight.
@@ -389,7 +545,8 @@ export async function fetchFirestore(token: string, projectId: string) {
     }
   });
   collections.sort((a, b) => (b.count || 0) - (a.count || 0));
-  return { configured: true, totalDocuments: total, collections };
+  const complete = collections.every((c) => c.count !== null);
+  return { configured: true, totalDocuments: complete ? total : null, collections };
 }
 
 export async function fetchAnalyticsProperty(token: string, projectId: string) {
@@ -418,7 +575,7 @@ export async function fetchTraffic(
   // so we re-index the rows onto a complete daily calendar below (missing days
   // → zeros). The UI slices this single series to the selected range and
   // derives the previous-period comparison from the window just before it.
-  const body = JSON.stringify({
+  const dailyBody = JSON.stringify({
     dateRanges: [{ startDate: `${TRAFFIC_DAYS}daysAgo`, endDate: "yesterday" }],
     dimensions: [{ name: "date" }],
     metrics: [
@@ -430,15 +587,31 @@ export async function fetchTraffic(
     orderBys: [{ dimension: { dimensionName: "date" } }],
     limit: TRAFFIC_DAYS + 10,
   });
-  const run = (quota: boolean) =>
-    gfetch<{ rows?: any[] }>(url, token, { method: "POST", quota, body });
+  // No date dimension → GA4 dedupes people across the whole 28 days.
+  const uniqueBody = JSON.stringify({
+    dateRanges: [{ startDate: "28daysAgo", endDate: "yesterday" }],
+    metrics: [{ name: "activeUsers" }],
+  });
   try {
-    let report: { rows?: any[] };
-    try {
-      report = await run(true); // quota → aerie-dashboard-app
-    } catch (e1) {
-      report = await run(false); // fallback → GA4 property's own project
-    }
+    // Separate requests (not a batch) so losing the total keeps the chart.
+    let uniqueError: unknown = null;
+    const [report, unique] = await Promise.all([
+      gaPost<{ rows?: any[]; metadata?: { timeZone?: string } }>(
+        token,
+        url,
+        dailyBody
+      ),
+      gaPost<{ rows?: any[] }>(token, url, uniqueBody).catch((e) => {
+        uniqueError = e;
+        return null;
+      }),
+    ]);
+    if (uniqueError) record("traffic-total", projectId, uniqueError);
+    // GA4 omits the row entirely when nobody was active.
+    const activeUsers = unique
+      ? Number(unique.rows?.[0]?.metricValues?.[0]?.value || 0)
+      : null;
+    const timeZone = report.metadata?.timeZone || undefined;
     const byDate = new Map<string, TrafficPoint>();
     for (const r of report.rows || []) {
       const date = r.dimensionValues?.[0]?.value || "";
@@ -467,7 +640,8 @@ export async function fetchTraffic(
       // "last N days" slice, showing a flat zero chart).
       return {
         propertyId,
-        totals: { activeUsers: 0, newUsers: 0, events: 0, views: 0 },
+        timeZone,
+        totals: { activeUsers, newUsers: 0, events: 0, views: 0 },
         series: [],
       };
     }
@@ -477,7 +651,8 @@ export async function fetchTraffic(
     );
     return {
       propertyId,
-      totals: sumTotals(series.slice(-28)),
+      timeZone,
+      totals: { activeUsers, ...sumTotals(series.slice(-28)) },
       series,
     };
   } catch (e) {
@@ -518,8 +693,14 @@ const BREAKDOWN_DIMS = [
 async function gaPost<T>(token: string, url: string, body: string): Promise<T> {
   try {
     return await gfetch<T>(url, token, { method: "POST", quota: true, body });
-  } catch {
-    return await gfetch<T>(url, token, { method: "POST", quota: false, body });
+  } catch (first: any) {
+    try {
+      return await gfetch<T>(url, token, { method: "POST", quota: false, body });
+    } catch (second) {
+      // Without the header Google often answers "API not enabled", which the UI
+      // files under expected noise. Don't let that hide a rate limit / outage.
+      throw /^(429|5\d\d) /.test(String(first?.message)) ? first : second;
+    }
   }
 }
 
@@ -629,8 +810,8 @@ async function fetchNames(
   nameOf: (item: any) => string
 ): Promise<ServiceList | null> {
   try {
-    const data = await gfetch<any>(url, token, { quota: true });
-    const names = (pick(data) || []).map(nameOf).filter(Boolean);
+    const items = await fetchAllPages(token, url, pick, { quota: true });
+    const names = items.map(nameOf).filter(Boolean);
     return { count: names.length, names };
   } catch (e) {
     record(api, projectId, e);
