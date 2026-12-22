@@ -734,3 +734,23 @@ test("extra visitors who do not sign up do not make signup look broken", () => {
   assert.doesNotMatch(at(100).action.text, /yourself today/);
   assert.match(at(60).action.text, /Go through “Visited” to “Signed up” yourself today/);
 });
+
+test("a busy new site is not told it has too few visitors", () => {
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 14 ? 1000 : 0)), {}, {}, {}, {}],
+    [{ rows: [row(["cur"], [12000])] }, { rows: ["sign_up", "activate", "purchase"].map((n, i) => row([n, "cur"], [600 / (i + 1)])) }, {}, {}, {}],
+    extra([["google", "Rome", 12000, 0, 0.6, 60, 0, 0]], ["sign_up", "activate", "purchase"].map((n) => [n, 14]))] });
+  assert.ok(b.funnel.steps[1].since);
+  assert.doesNotMatch(b.action.text, /too few/);
+});
+
+test("very short visits leaving comes after a broken signup, and is not chased", () => {
+  const brief = (signups: number) => {
+    const x = extra([["google", "Rome", 2000, 2000, 0.6, 60, 0, 0]]);
+    x[1] = { rows: [row(["google", "Rome", "cur"], [500, 300, 20000]), ...["week1", "week2", "week3", "week4"].flatMap((w) => [row(["google", "Rome", w], [500, 300, 20000]), row(["(direct)", "Farville", w], [500, 0, 500])])] };
+    const rows = Array.from({ length: 35 }, (_, i) => i + 1).map((a) => row([key(a)], [a <= 7 ? 72 : 144, 43, 2900]));
+    return buildBrief({ id: "d", name: "D", now: NOW, reports: [[{ rows }, {}, {}, {}, {}], [{ rows: [row(["cur"], [2000]), row(["base"], [2000])] }, { rows: [row(["sign_up", "cur"], [signups]), row(["sign_up", "base"], [100])] }, {}, {}, {}], x] });
+  };
+  assert.match(brief(100).headline, /most of the drop is visits that last next to no time/);
+  assert.match(brief(100).action.text, /^Before chasing this drop/);
+  assert.match(brief(20).action.text, /yourself today/);
+});

@@ -868,7 +868,7 @@ export function buildBrief(input) {
   if (auto?.users)
     quality.push(`About ${n0(auto.users)} of ${n0(auto.of)} visitors in the last ${FUNNEL_DAYS} days look automated: ${auto.text}. They are still counted in the totals, but left out of the rates.`);
   const gap = timeGap(days);
-  if (gap) checks.push("On some days in the last five weeks no time on the site was recorded at all. If you changed the tracking code, that is the likely reason. Time is left out for now" + (auto ? "." : ", and Aerie cannot tell whether some visits are automated."));
+  if (gap && !(time && auto)) checks.push("On some days in the last five weeks no time on the site was recorded at all. If you changed the tracking code, that is the likely reason. For now " + [!time && "time is left out", !auto && "Aerie cannot tell whether some visits are automated"].filter(Boolean).join(", and ") + ".");
   else if (c && !auto) checks.push("Google Analytics did not send enough detail to check for automated visits.");
   const window28 = days.slice(-FUNNEL_DAYS);
   if (!gap && month?.untimed && !auto?.users) checks.push("Almost no visits show any time on the page. Either most of them are automated or time is not being measured; the numbers alone cannot tell which.");
@@ -902,10 +902,14 @@ export function buildBrief(input) {
   };
   if (status === "nodata") act(15, "Open the site and check that Google Analytics is installed and sending data.", "visits");
   if (silent) act(100, "Open the site now. If it loads, check that the Google Analytics tag is still on the page.", "visits");
-  if (hidden) act(82, `Open the site now and go through it once: total time on it was ${duration(time.current)}, against ${duration(time.normal)} in a normal week, whatever the number of visits says.`, "visits");
+  if (hidden) act(82, `Open the site now and go through it once: total time on it was ${duration(time.current)}, against ${duration(time.normal)} in a normal week, whatever the number of visits says. If it works, check whether the tracking code changed.`, "visits");
   if (bots && short) act(70, "If you started an ad or a post this week, open the page it leads to: visitors leave at once. If not, do not act on this rise, because visits this short are often automated.", "visits");
   if (bots && driver) act(70, `Leave ${segment(driver)} out when you judge this week, and do not act on the rise until those visits show engagement.`, driver.dimension);
-  if (change.unusual && change.direction === "down")
+  // Mostly visits that lasted next to no time, and the rest reads as much as
+  // ever: look before chasing it, and after anything that is clearly broken.
+  const slight = !!short && change.direction === "down" && !(time && time.current < time.normal * 0.8);
+  if (slight) act(60, "Before chasing this drop, check below that signups and engaged visits are at their usual level: most of what went away lasted next to no time.", "visits");
+  else if (change.unusual && change.direction === "down")
     act(85, driver
       ? driver.dimension === "page" ? `Open “${driver.label}” and check that it loads, still ranks and is still linked.`
         : driver.dimension === "source" && driver.label !== "(direct)" ? `Check “${driver.label}”: did a link, post, ad or ranking there change this week?`
@@ -936,6 +940,8 @@ export function buildBrief(input) {
   if (dropoff) act(35, `Work on “${dropoff.fromLabel}” to “${dropoff.toLabel}”: in 28 days ${n0(dropoff.fromUsers)} people did the first ${target.from === "auth" ? `and there were ${n0(dropoff.toUsers)} new accounts` : `and ${n0(dropoff.toUsers)} did the second`}.`, "funnel");
   if (status === "unread") act(12, "Do not act on this week's visits: Google Analytics held some of them back. Look at the funnel and the sources instead.", "funnel");
   if (status === "steady") act(12, "Nothing needs fixing here this week.", "visits");
+  if (funnel.steps.some((x) => x.since) && step.visit.users >= MIN_STEP)
+    act(11, "Nothing to change yet. Some steps have been tracked for less than 28 days, so give them time before judging where people drop off.", "funnel");
   act(10, "Bring in more visitors first. There are too few to learn from changes on the site.", "source");
 
   const evidence = {};
