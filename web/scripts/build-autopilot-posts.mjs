@@ -44,6 +44,13 @@ const publishedLabel = (iso) => {
   return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 };
 
+// A cover committed in public/blog-covers (drawn by scripts/blog-covers.mjs).
+function localCover(value) {
+  return typeof value === "string" && /^\/blog-covers\/[a-z0-9-]+\.png$/.test(value) && existsSync(join(root, "public", value))
+    ? value
+    : undefined;
+}
+
 // Accept only https://blogkeeping.com/api/v1/card/... ; returns the normalized URL or undefined.
 function blogkeepingCardUrl(value) {
   if (typeof value !== "string") return undefined;
@@ -105,7 +112,7 @@ if (existsSync(srcDir)) {
     const { meta, body } = parseFrontmatter(readFileSync(join(srcDir, file), "utf8"));
     const slug = meta.slug || file.replace(/\.md$/, "");
     const words = body.split(/\s+/).filter(Boolean).length;
-    const coverImage = blogkeepingCardUrl(meta.coverImage);
+    const coverImage = localCover(meta.coverImage) || blogkeepingCardUrl(meta.coverImage);
     const published = meta.date ?? "";
     const updated = isoDate(meta.updatedDate);
     const faq = extractFaq(body);
@@ -120,7 +127,7 @@ if (existsSync(srcDir)) {
       ...(updated && updated !== published ? { updated, updatedLabel: publishedLabel(updated) } : {}),
       readingMinutes: Math.max(1, Math.round(words / 230)),
       html: marked.parse(body, { async: false }),
-      // Blogkeeping's 1200x630 title card; anything but a blogkeeping.com card URL is dropped.
+      // 1200x630 title card: a committed one, or a blogkeeping.com card URL. Anything else is dropped.
       ...(coverImage ? { coverImage } : {}),
       // Visible "## FAQ" section, as plain text, for FAQPage JSON-LD.
       ...(faq.length ? { faq } : {}),

@@ -184,7 +184,7 @@ export function PostLayout({
     publisher: brand,
     mainEntityOfPage: { "@type": "WebPage", "@id": url },
     url,
-    ...(post.coverImage ? { image: post.coverImage } : {}),
+    ...(post.coverImage ? { image: new URL(post.coverImage, brand.url).href } : {}),
   };
   // Only when the post shows an FAQ section: Google requires FAQPage markup to match visible text.
   const faqLd = post.faq?.length
