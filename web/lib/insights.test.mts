@@ -640,7 +640,7 @@ test("a group that looks automated in one month only does not make a rate fall",
 test("time on the site is a plain number, never the news", () => {
   const days = { rows: Array.from({ length: 35 }, (_, i) => i + 1).map((a) => row([key(a)], [80, 40, a <= 7 ? 1500 : 3600])) };
   const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[days, {}, {}, {}, {}], [{ rows: [row(["cur"], [90])] }, {}, {}, {}, {}]] });
-  assert.equal(b.headline, "A normal week: 560 visits, against the usual 560.");
+  assert.equal(b.headline, "A normal number of visits: 560, against the usual 560.");
   assert.ok(b.quality.some((q) => /^Visitors spent 2.9 hours on the site in total, against 7 hours/.test(q)));
   assert.doesNotMatch(b.action.text, /time/);
 });

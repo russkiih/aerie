@@ -836,7 +836,7 @@ export function buildBrief(input) {
   else if (Math.abs(change.pct ?? 0) >= 15)
     headline = `${n0(change.current)} visits this week, against the usual ${n0(change.normal)}. ${change.late ? "The last day or two may still be arriving." : change.current >= change.low && change.current <= change.high ? "That is within this project's normal swings."
       : `That is ${change.direction === "up" ? "more" : "fewer"} than any of the last ${change.weeks} weeks, but not by enough to be sure it is a real change.`}`;
-  else headline = `A normal week: ${n0(change.current)} visits, against the usual ${n0(change.normal)}.`;
+  else headline = `A normal number of visits: ${n0(change.current)}, against the usual ${n0(change.normal)}.`;
 
   if (short) headline = headline.replace(/\.$/, `, but most of the ${change.direction === "up" ? "rise" : "drop"} is visits that last next to no time.`);
 
@@ -928,7 +928,7 @@ export function buildBrief(input) {
   if (best) act(42, `Put more effort into “${best.source}”: ${p0(best.rate)} of its visitors sign up, against ${p0(best.rest)} from everywhere else.`, "funnel");
   if (dropoff) act(35, `Work on “${dropoff.fromLabel}” to “${dropoff.toLabel}”: in 28 days ${n0(dropoff.fromUsers)} people did the first ${target.from === "auth" ? `and there were ${n0(dropoff.toUsers)} new accounts` : `and ${n0(dropoff.toUsers)} did the second`}.`, "funnel");
   if (status === "unread") act(12, "Do not act on this week's visits: Google Analytics held some of them back. Look at the funnel and the sources instead.", "funnel");
-  if (status === "steady") act(12, "Nothing needs fixing here this week.", "visits");
+  if (status === "steady") act(12, "Nothing stands out in the number of visits this week.", "visits");
   if (funnel.steps.some((x) => x.since) && step.visit.users >= MIN_STEP)
     act(11, "Nothing to change yet. Some steps have been tracked for less than 28 days, so give them time before judging where people drop off.", "funnel");
   act(10, "Bring in more visitors first. There are too few to learn from changes on the site.", "source");
@@ -991,7 +991,7 @@ export function buildEstateBrief(briefs) {
   if (!seen.length) headline = "No visits recorded on any project in the last five weeks.";
   else if (!readable) headline = "This week cannot be compared with a normal one.";
   else if (!comparable.length && !moved.length) headline = "Not enough history yet to compare this week with a normal one.";
-  else if (!moved.length) headline = `Nothing unusual this week across ${plural(comparable.length)}.`;
+  else if (!moved.length) headline = `No unusual change in visits this week across ${plural(comparable.length)}.`;
   else {
     const names = (way) => moved.filter((b) => b.change.direction === way).map((b) =>
       b.change.shortShare ? `${b.name} (mostly visits that last next to no time)`
