@@ -429,7 +429,11 @@ export function SeriesSummary({
   data,
   compare,
   format = defaultFmt,
+  additive = true,
 }: {
+  // False for daily active users: the same person counts on every active day,
+  // so a "Total" would overstate people. The delta moves to the average.
+  additive?: boolean;
   data: { date: string; value: number }[];
   // Optional previous-period series — adds a "vs prev" delta to the Total chip.
   compare?: { date: string; value: number }[];
@@ -447,18 +451,25 @@ export function SeriesSummary({
     prevTotal !== undefined ? pct(total, prevTotal) : null;
   return (
     <div className="mt-4 flex flex-wrap gap-x-8 gap-y-2 border-t border-line pt-3">
-      <Chip
-        label="Total"
-        value={total.toLocaleString()}
-        delta={delta || undefined}
-        deltaSub={delta ? "vs prev" : undefined}
-      />
+      {additive && (
+        <Chip
+          label="Total"
+          value={total.toLocaleString()}
+          delta={delta || undefined}
+          deltaSub={delta ? "vs prev" : undefined}
+        />
+      )}
       <Chip
         label="Peak / day"
         value={clean(peak.value).toLocaleString()}
         sub={format(peak.date)}
       />
-      <Chip label="Avg / day" value={avg.toLocaleString()} />
+      <Chip
+        label="Avg / day"
+        value={avg.toLocaleString()}
+        delta={(!additive && delta) || undefined}
+        deltaSub={!additive && delta ? "vs prev" : undefined}
+      />
     </div>
   );
 }

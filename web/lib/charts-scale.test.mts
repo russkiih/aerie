@@ -164,6 +164,8 @@ test("x labels thin out on narrow screens", () => {
   assert.equal(xLabelCount(120, 28), 2);
   assert.equal(xLabelCount(500, 1), 1);
   assert.deepEqual(xLabelIndices(28, 4), [0, 9, 18, 27]);
+  assert.deepEqual(xLabelIndices(28, 5), [6, 13, 20, 27]); // every 7 days
+  assert.deepEqual(xLabelIndices(90, 5), [20, 43, 66, 89]);
   assert.deepEqual(xLabelIndices(1, 4), [0]);
   assert.deepEqual(xLabelIndices(0, 4), []);
   assert.deepEqual(xLabelIndices(3, 5), [0, 1, 2]);

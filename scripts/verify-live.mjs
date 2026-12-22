@@ -116,7 +116,8 @@ await ctx.route(/googleapis\.com/, async (route) => {
       emailVerified: i % 2 === 0,
       providerUserInfo: [{ providerId: i % 3 === 0 ? "password" : "google.com" }],
     }));
-    return j(route, { recordsCount: String(d.users), userInfo: users });
+    // Like the real API: with returnUserInfo this counts the returned accounts.
+    return j(route, { recordsCount: String(users.length), userInfo: users });
   }
 
   if (url.endsWith(":listCollectionIds")) return j(route, { collectionIds: ["users", "estimates", "templates"] });
@@ -156,7 +157,11 @@ await ctx.route(/googleapis\.com/, async (route) => {
         })),
       });
     }
+    // No dimensions = unique people over the window, far below the daily sum.
+    if (!body.dimensions?.length)
+      return j(route, { rows: [{ metricValues: [{ value: "217" }] }] });
     return j(route, {
+      metadata: { timeZone: "America/Los_Angeles" },
       rows: dates.map((date, i) => ({
         dimensionValues: [{ value: date }],
         metricValues: [
@@ -324,6 +329,11 @@ await ctx.route(/cloudfunctions\.net\/(tier|checkout)/, async (route) => {
   });
 });
 
+// Stub the hand-off page so the suite never needs to reach Stripe itself.
+await ctx.route(/https:\/\/checkout\.stripe\.com\/.*/, (route) =>
+  route.fulfill({ status: 200, contentType: "text/html", body: "<title>mock checkout</title>" })
+);
+
 // Analyst proxy. MOCK_ANALYST controls the outcome so the suite can exercise
 // the included stream and the quota wall without a real Gemini call.
 let MOCK_ANALYST = "ok"; // "ok" | "quota" | "empty"
@@ -432,7 +442,7 @@ console.log("OK  locked sort opens upgrade modal");
 await page.locator("div.overlay-in").click({ position: { x: 5, y: 5 } });
 await page.waitForSelector("div.overlay-in", { state: "detached", timeout: 10000 });
 
-await page.getByText("90d", { exact: true }).first().click();
+await page.getByRole("button", { name: /^90d/ }).first().click();
 await page.waitForSelector("text=Cloud Pro", { timeout: 10000 });
 console.log("OK  locked range opens upgrade modal");
 
@@ -584,6 +594,13 @@ console.log(
 );
 
 // sanity: assert every panel title + a known row is present
+// Unique 28-day people (mock: 217), never the sum of daily active users.
+console.log(
+  (await page.getByRole("dialog").getByText("217", { exact: true }).count()) > 0
+    ? "OK  Active · 28d shows unique users"
+    : "MISSING unique 28-day active users"
+);
+
 for (const needle of ["Pages", "Sources", "Countries", "Devices", "Operating systems", "/app/estimate", "google", "United States", "desktop", "Linux", "7 online", "Events", "page_view", "estimate_created", "Count"]) {
   const n = await page.getByText(needle).count();
   console.log(`${n > 0 ? "OK " : "MISSING"} ${needle}`);

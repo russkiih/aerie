@@ -2,10 +2,11 @@
 // the file the user chooses to save. Pure builders (snapshot / CSV) are kept
 // separate from the DOM download so they're easy to test.
 
-import type { LiveProject } from "./live";
+import { sumActiveUsers28d, type LiveProject } from "./live";
 
 // Structured JSON snapshot of the whole estate.
 export function buildSnapshot(projects: LiveProject[], generatedAt: string) {
+  const active = sumActiveUsers28d(projects);
   return {
     generatedAt,
     projectCount: projects.length,
@@ -15,11 +16,15 @@ export function buildSnapshot(projects: LiveProject[], generatedAt: string) {
         (s, p) => s + (p.firestore?.totalDocuments || 0),
         0
       ),
+      // Projects left out of `documents` because a collection count failed.
+      documentsMissingProjects: projects.filter(
+        (p) => p.firestore && p.firestore.totalDocuments === null
+      ).length,
       apps: projects.reduce((s, p) => s + p.apps.length, 0),
-      activeUsers28d: projects.reduce(
-        (s, p) => s + (p.traffic?.totals.activeUsers || 0),
-        0
-      ),
+      // Sum of each project's unique users: someone active in two projects
+      // counts twice. null = unknown; `…MissingProjects` failed to load.
+      activeUsers28d: active.value,
+      activeUsers28dMissingProjects: active.missing,
       events28d: projects.reduce(
         (s, p) => s + (p.traffic?.totals.events || 0),
         0
