@@ -629,3 +629,8 @@ test("short visits by returning people are not automated in the weekly view eith
   const c = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 7 ? 800 / 7 : 500 / 7)), seg([["google", 300, 300], ["(direct)", 500, 200]]), seg([]), seg([]), seg([])], [{ rows: [row(["cur"], [1400]), row(["base"], [1400])] }, {}, {}, {}, {}], x] });
   assert.doesNotMatch(c.headline + c.action.text, /automated/);
 });
+
+test("people are always shown next to a total that automated visits dominate", () => {
+  const b = weekly([["google", "Paris", 110, 60, 200, 60], ["(direct)", "Farville", 1400, 1, 1400, 1]], (a) => (a <= 7 ? 1510 / 7 : 1600 / 7), [["google", 110, 200], ["(direct)", 1400, 1400]]);
+  assert.match(b.headline + b.quality.join(" "), /110 this week, against 200/);
+});

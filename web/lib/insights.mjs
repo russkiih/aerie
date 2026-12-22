@@ -821,6 +821,9 @@ export function buildBrief(input) {
   const quality = [];
   if (engaged && change.current)
     quality.push(`${n0(engaged.current)} of this week's ${n0(change.current)} visits were engaged (stayed over 10 seconds, saw two pages or did something that counts)${autoWeek?.visits ? " and do not look automated" : ""}${engaged.normal == null ? "" : `, against ${n0(engaged.normal)} in a normal week`}.`);
+  // Many automated visits can drown a change among people: always show the rest.
+  if (people && !masked)
+    quality.push(`Visits that do not look automated: ${n0(people.current)} this week, against ${n0(people.normal)} in a normal week.`);
   const auto = funnel.automated;
   if (auto?.users)
     quality.push(`About ${n0(auto.users)} of ${n0(auto.of)} visitors in the last ${FUNNEL_DAYS} days look automated: ${auto.text}. They are still counted in the totals, but left out of the rates.`);
@@ -860,7 +863,7 @@ export function buildBrief(input) {
   if (status === "nodata") act(15, "Open the site and check that Google Analytics is installed and sending data.", "visits");
   if (empty) act(95, "Open the site now on a phone and a computer. If it loads, check that the Google Analytics tag is still on the page.", "visits");
   if (silent) act(100, "Open the site now. If it loads, check that the Google Analytics tag is still on the page.", "visits");
-  if (shift) act(change.direction === "up" ? 70 : 60, change.direction === "up" ? "If you started an ad or a post this week, open the page it leads to: visitors leave at once. If not, do not act on this rise, because it looks automated." : "Do not act on this change. Judge this week by the engaged visits, because most of the difference looks automated.", "visits");
+  if (shift) act(change.direction === "up" ? 70 : 60, change.direction === "up" ? "If you started an ad or a post this week, open the page it leads to: visitors leave at once. If not, do not act on this rise, because it looks automated." : "Do not act on the total, because most of the difference looks automated. Judge this week by the visits that do not.", "visits");
   if (bots && driver) act(70, `Leave ${segment(driver)} out when you judge this week, and do not act on the rise until those visits show engagement.`, driver.dimension);
   if (change.unusual && change.direction === "down")
     act(85, driver
