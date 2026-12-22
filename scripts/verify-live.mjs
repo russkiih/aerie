@@ -1051,7 +1051,8 @@ await section.screenshot({ path: "live-sources-panels.png" });
   const say = (ok, what) => console.log(`${ok ? "OK " : "MISSING"} ${what}`);
   const open = async (mode, { plan, ageDays = 0, width = 1440 } = {}) => {
     await tp.setViewportSize({ width, height: 900 });
-    await tp.goto(TARGET);
+    // A page without Aerie on it, so a check still running cannot save over this.
+    await tp.goto(new URL("/robots.txt", TARGET).href);
     await tp.evaluate(([m, p, at]) => {
       localStorage.setItem("aerie_token_v3", JSON.stringify({ token: "mock", exp: Date.now() + 3600000 }));
       localStorage.setItem("aerie_id_token_v1", JSON.stringify({ token: "old-wide", exp: Date.now() + 3600000 }));
@@ -1060,7 +1061,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
       if (p) localStorage.setItem("aerie_plan_v1", JSON.stringify({ email: "russ@aerie.dev", tier: p, at }));
       localStorage.setItem("mock_gis", m);
     }, [mode, plan, Date.now() - ageDays * 86400000]);
-    await tp.reload();
+    await tp.goto(TARGET);
     await projectCard(tp).waitFor({ timeout: 20000 });
   };
   const note = tp.getByText("Couldn't confirm your plan");
