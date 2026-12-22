@@ -35,7 +35,7 @@ function fb(args) {
 }
 
 const platformOf = (p) =>
-  ({ WEB: "web", IOS: "ios", ANDROID: "android" }[p] || String(p).toLowerCase());
+  String(p).toLowerCase();
 
 export function listProjects({ includeSelf = false } = {}) {
   const res = fb(["projects:list"]);

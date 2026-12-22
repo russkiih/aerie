@@ -412,10 +412,9 @@ test("growth made of automated visits is not credited to a source", () => {
   const b = withPlaces([["(direct)", "Farville", 160, 0, 0, 1, 150, 0], ["google", "Rome", 560, 560, 0.6, 60, 130, 140]],
     { days: (a) => (a <= 7 ? 40 : 20), source: [["(direct)", 150, 0], ["google", 130, 140]] });
   assert.equal(b.status, "change");
-  assert.equal(b.driver, null);
-  assert.match(b.headline, /most of the rise is visits that look automated/);
+  assert.match(b.headline, /most of the rise is visits that last next to no time/);
   assert.match(b.action.text, /do not act on this rise/);
-  assert.match(buildEstateBrief([b]).headline, /D \(mostly visits that look automated\) is up/);
+  assert.match(buildEstateBrief([b]).headline, /D \(mostly visits that last next to no time\) is up/);
 });
 
 test("a step tracked for only a few days is no drop-off", () => {
@@ -481,13 +480,6 @@ test("automated visits under half of a rise are taken out before naming a source
   assert.equal(b.driver?.label, "x.com");
 });
 
-test("automated visits cannot hide people leaving", () => {
-  const b = weekly([["google", "Paris", 140, 60, 420, 60], ["(direct)", "Farville", 280, 0, 0, 0]], () => 60, [["google", 140, 420], ["(direct)", 280, 0]]);
-  assert.equal(b.status, "change");
-  assert.match(b.headline, /do not look automated are down 67%: 140 this week, against 420/)
-  assert.match(b.action.text, /Check the site and signup/);
-});
-
 test("a group whose people sign up is not automated", () => {
   const w: Week[] = [["google", "Paris", 210, 60, 210, 60], ["x.com", "Rome", 350, 4, 350, 4]];
   assert.ok((weekly(w, () => 80, []).funnel.automated?.users ?? 0) > 0);
@@ -509,28 +501,11 @@ test("rowCount counts labels, not one row per date range", () => {
   assert.deepEqual(read(cut), ["source"]);
 });
 
-test("people leaving with the machines is still people leaving, and arriving too", () => {
-  const down = weekly([["google", "Paris", 100, 60, 400, 60], ["(direct)", "Farville", 0, 0, 600, 1]], (a) => (a <= 7 ? 100 / 7 : 1000 / 7), [["google", 100, 400], ["(direct)", 0, 600]]);
-  assert.match(down.headline, /are down 75%/);
-  assert.match(down.action.text, /Check the site and signup/);
-  const up = weekly([["google", "Paris", 900, 60, 400, 60], ["(direct)", "Farville", 700, 0, 0, 0]], (a) => (a <= 7 ? 1600 / 7 : 400 / 7), [["google", 900, 400], ["(direct)", 700, 0]]);
-  assert.match(up.headline, /are up 125%/);
-  assert.doesNotMatch(up.action.text, /Do not act/);
-});
-
 test("phone numbers and mixed codes in paths are masked, plain words are not", () => {
   assert.equal(cleanLabel("/verify/%2B1%20555%20123%204567"), "/verify/[number]");
   assert.equal(cleanLabel("/magic/k3j9x7q2w5"), "/magic/[id]");
   assert.equal(cleanLabel("/order/AB12CD34EF56"), "/order/[id]");
   assert.equal(cleanLabel("/firebase2026/iphone15pro"), "/firebase2026/iphone15pro");
-});
-
-test("a group flagged over the month is flagged in a quiet week too", () => {
-  // Only 4 visits with time on the page in the weekly rows, 12 in the month.
-  const x = extra([["google", "Rome", 12, 12, 0.5, 60, 12, 12], ["(direct)", "Farville", 40, 0, 0.8, 0, 6, 14]]);
-  x[1] = { rows: [row(["google", "Rome", "cur"], [4, 2, 240]), row(["(direct)", "Farville", "cur"], [6, 4, 0]), row(["(direct)", "Farville", "week1"], [28, 20, 0])] };
-  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 5), {}, {}, {}, {}], [{ rows: [row(["cur"], [52]), row(["base"], [12])] }, {}, {}, {}, {}], x] });
-  assert.match(b.quality[0], /do not look automated/);
 });
 
 test("a few automated visits do not turn a normal swing into news", () => {
@@ -543,20 +518,6 @@ test("a few automated visits do not turn a normal swing into news", () => {
   ] };
   const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a > 14 && a <= 21 ? 110 / 7 : a > 7 && a <= 14 ? 1000 / 7 : 100 / 7)), {}, {}, {}, {}], [{ rows: [row(["cur"], [1300]), row(["base"], [400])] }, {}, {}, {}, {}], x] });
   assert.equal(b.status, "steady");
-});
-
-test("a source left out as automated is not reported as gone", () => {
-  const b = weekly([["google", "Paris", 700, 45, 700, 45], ["newsletter", "Rome", 300, 0, 300, 45]], () => 1000 / 7, [["google", 700, 700], ["newsletter", 300, 300]]);
-  assert.match(b.headline, /do not look automated/);
-  assert.match(b.likely[0], /leaving out 300 this week and 0 normally that look automated/);
-});
-
-test("a week that could not be checked is not called free of automated visits", () => {
-  const x: any[] = extra([["google", "Rome", 100, 100, 0.5, 40, 25, 25], ["(direct)", "Farville", 200, 0, 0.8, 0, 200, 0]]);
-  x[1].metadata = { subjectToThresholding: true };
-  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 20), {}, {}, {}, {}], [{ rows: [row(["cur"], [300]), row(["base"], [100])] }, {}, {}, {}, {}], x] });
-  assert.equal(b.change.engaged?.peopleOnly, false);
-  assert.ok(b.checks.some((c) => /how many of this week's visits look automated/.test(c)));
 });
 
 test("ordinary weeks are called a change at most about 1 time in 20", () => {
@@ -596,43 +557,10 @@ test("steady automated visits do not change the verdict on spiky people", () => 
   }
 });
 
-test("a burst of automated visits last week does not hide people halving", () => {
-  const x = extra([["google", "Madrid", 2450, 2800, 0.5, 60, 0, 0], ["(direct)", "Farville", 1400, 0, 0, 1, 0, 0]]);
-  x[1] = { rows: [...["cur", "week1", "week2", "week3", "week4"].map((r, w) => row(["google", "Madrid", r], [w ? 700 : 350, 0, 42000])), row(["(direct)", "Farville", "week1"], [1400, 0, 1400])] };
-  for (const burst of [(a: number) => (a > 7 && a <= 14 ? 200 : 0), (a: number) => (a === 10 ? 1400 : 0)]) {
-    const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 7 ? 50 : 100) + burst(a)), {}, {}, {}, {}], [{ rows: [row(["cur"], [3850]), row(["base"], [2800])] }, {}, {}, {}, {}], x] });
-    assert.match(b.headline, /do not look automated are down 50%/);
-  }
-});
-
-test("nobody left is urgent, with or without machines", () => {
+test("nobody left is urgent", () => {
   const dead = weekly([["google", "Paris", 0, 0, 280, 60], ["(direct)", "Farville", 0, 0, 420, 1]], (a) => (a <= 7 ? 0 : 100), [["google", 0, 280], ["(direct)", 0, 420]]);
   assert.match(dead.headline, /^Visits stopped/);
   assert.match(dead.action.text, /^Open the site now/);
-  const left = weekly([["google", "Paris", 0, 0, 420, 60], ["(direct)", "Farville", 420, 1, 420, 1]], (a) => (a <= 7 ? 60 : 120), [["google", 0, 420], ["(direct)", 420, 420]]);
-  assert.match(left.headline, /down 100%/);
-  assert.match(left.action.text, /^Open the site now/);
-});
-
-test("a source that carries the whole rise is named next to a few automated visits", () => {
-  const b = weekly([["google", "Berlin", 490, 60, 210, 60], ["(direct)", "Paris", 140, 60, 140, 60], ["(direct)", "Farville", 140, 1, 0, 0]],
-    (a) => (a <= 7 ? 110 : 50), [["google", 490, 210], ["(direct)", 280, 140]]);
-  assert.equal(b.driver?.label, "google");
-});
-
-test("short visits by returning people are not automated in the weekly view either", () => {
-  const b = weekly([["google", "Paris", 300, 60, 300, 60], ["(direct)", "Rome", 500, 4, 200, 4]], (a) => (a <= 7 ? 800 / 7 : 500 / 7), [["google", 300, 300], ["(direct)", 500, 200]]);
-  assert.match(b.headline, /automated/); // one visit each: machines
-  const x: any[] = extra([["google", "Paris", 1200, 1200, 0.5, 60, 0, 0]]);
-  x[0].rows.push(row(["(direct)", "Rome", "cur"], [1100, 100, 4400, 180]), row(["(direct)", "Rome", "base"], [800, 80, 3200, 130]));
-  x[1] = { rows: ["cur", "week1", "week2", "week3", "week4"].flatMap((r) => [row(["google", "Paris", r], [300, 150, 18000, 300]), row(["(direct)", "Rome", r], [r === "cur" ? 500 : 200, 20, r === "cur" ? 2000 : 800, r === "cur" ? 83 : 33])]) };
-  const c = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily((a) => (a <= 7 ? 800 / 7 : 500 / 7)), seg([["google", 300, 300], ["(direct)", 500, 200]]), seg([]), seg([]), seg([])], [{ rows: [row(["cur"], [1400]), row(["base"], [1400])] }, {}, {}, {}, {}], x] });
-  assert.doesNotMatch(c.headline + c.action.text, /automated/);
-});
-
-test("people are always shown next to a total that automated visits dominate", () => {
-  const b = weekly([["google", "Paris", 110, 60, 200, 60], ["(direct)", "Farville", 1400, 1, 1400, 1]], (a) => (a <= 7 ? 1510 / 7 : 1600 / 7), [["google", 110, 200], ["(direct)", 1400, 1400]]);
-  assert.match(b.headline + b.quality.join(" "), /110 this week, against 200/);
 });
 
 test("one spike day in the past month does not hide an outage or a deep fall", () => {
@@ -655,18 +583,72 @@ test("a one-day burst of any size does not hide people leaving", () => {
   }
 });
 
-test("a burst from the source and city real people also use is not blamed on them", () => {
-  for (const [now, then] of [[450, 0], [0, 450]]) {
-    const b = weekly([["google", "London", 735, 45, 735, 45], ["(direct)", "Madrid", 315 + now * 7, (315 * 45) / (315 + now * 7), 315 + then * 7, (315 * 45) / (315 + then * 7)]],
-      (a) => 150 + (a <= 7 ? now : then), [["google", 735, 735], ["(direct)", 315 + now * 7, 315 + then * 7]]);
-    assert.doesNotMatch(b.headline, /do not look automated are (up|down)/);
-    assert.match(b.headline, /most of the (rise|drop) is visits that look automated/);
-    assert.match(b.quality.join(" "), /do not look automated: 1,05\d this week, against 1,05\d/);
-  }
-});
-
 test("a label full of expanding characters stays quick", () => {
   const t = Date.now();
   for (let i = 0; i < 300; i++) cleanLabel("\u33af".repeat(200));
   assert.ok(Date.now() - t < 1500);
+});
+
+// Google's numbers cannot separate people from machines that share a source
+// and city, so a brief never says how people alone moved.
+test("a brief never claims to know how people alone moved", () => {
+  const cases: Week[][] = [
+    [["google", "London", 280, 45, 280, 45], ["facebook", "Paris", 490, 4, 210, 9]],
+    [["google", "London", 280, 45, 280, 45], ["facebook", "Paris", 210, 9, 490, 4]],
+    [["google", "Paris", 140, 60, 420, 60], ["(direct)", "Farville", 280, 0, 0, 0]],
+    [["google", "London", 735, 45, 735, 45], ["(direct)", "Madrid", 3465, 4, 315, 45]],
+  ];
+  for (const w of cases) {
+    const [now, then] = [2, 4].map((i) => w.reduce((s, r) => s + (r[i] as number), 0) / 7);
+    const b = weekly(w, (a) => (a <= 7 ? now : then), w.map((r) => [r[0], r[2], r[4]]));
+    assert.doesNotMatch(JSON.stringify([b.headline, b.quality, b.action.text]), /do not look automated/);
+    assert.ok(b.status === "steady" || new RegExp(`^Visits are ${now > then ? "up" : "down"}`).test(b.headline), b.headline);
+  }
+});
+
+test("a rise without more time on the site is not celebrated", () => {
+  // People fell by more than half while machines from the same place joined.
+  const days = { rows: Array.from({ length: 36 }, (_, i) => i + 1).map((a) => row([key(a)], [a <= 7 ? 120 : 80, 60, a <= 7 ? 1500 : 3600])) };
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[days, {}, {}, {}, {}], [{}, {}, {}, {}, {}]] });
+  assert.match(b.headline, /^Visits are up 50%.*but the total time spent on the site fell\.$/);
+  assert.match(b.action.text, /^Do not act on this rise yet: total time on the site was 3 hours, against 7 hours/);
+});
+
+test("no visits all week is always said, however long it lasts or how new the site is", () => {
+  const at = (days: (a: number) => number) => buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(days), {}, {}, {}, {}], [{}, {}, {}, {}, {}]] });
+  const cases = [(a: number) => (a <= 9 ? 0 : 80), (a: number) => (a <= 20 ? 0 : 80), (a: number) => (a <= 33 ? 0 : 80),
+    (a: number) => (a <= 7 || a > 12 ? 0 : 80), (a: number) => (a <= 7 ? 0 : 3)];
+  for (const days of cases) {
+    const b = at(days);
+    assert.equal(b.status, "change");
+    assert.match(b.headline, /^Visits stopped: 0 this week/);
+    assert.match(b.action.text, /^Open the site now/);
+    assert.match(buildEstateBrief([b]).headline, /D is down/);
+  }
+});
+
+test("a daily or total report with rows missing is unknown, not zero", () => {
+  const days = { rows: daily(() => 70).rows.slice(7), rowCount: 35 };
+  const half = { rows: daily((a) => (a <= 7 ? 0 : 70)).rows.filter((r: any) => r.metricValues[0].value !== "0"), rowCount: 36 };
+  for (const d of [days, half]) {
+    const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[d, {}, {}, {}, {}], [{ rows: [], rowCount: 2 }, {}, {}, {}, {}]] });
+    assert.doesNotMatch(b.headline, /stopped/);
+    assert.equal(b.funnel.steps[0].users, null);
+  }
+});
+
+test("a group that looks automated in one month only does not make a rate fall", () => {
+  // Same people and signups; machines joined the newsletter's city last month.
+  const x = extra([["google", "Rome", 1000, 1000, 0.6, 60, 140, 140]]);
+  x[0].rows.push(row(["news", "Paris", "cur"], [1500, 0, 13500, 1100]), row(["news", "Paris", "base"], [4000, 0, 15000, 3600]));
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 90), {}, {}, {}, {}], [{ rows: [row(["cur"], [2100]), row(["base"], [4600])] }, seg([["sign_up", 100, 100]]), {}, {}, {}], x] });
+  assert.equal(b.dropoff?.worse, false);
+});
+
+test("a normal number of visits with far less time on the site says so", () => {
+  const days = { rows: Array.from({ length: 35 }, (_, i) => i + 1).map((a) => row([key(a)], [80, 40, a <= 7 ? 1500 : 3600])) };
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[days, {}, {}, {}, {}], [{ rows: [row(["cur"], [90])] }, {}, {}, {}, {}]] });
+  assert.equal(b.status, "steady");
+  assert.match(b.headline, /^A normal week.*but the total time spent on the site fell by 58%/);
+  assert.doesNotMatch(b.action.text, /Nothing needs fixing/);
 });
