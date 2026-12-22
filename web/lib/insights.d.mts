@@ -16,6 +16,8 @@ export interface FunnelStep {
   previous: number | null;
   /** YYYYMMDD when tracking of this step clearly began inside the window. */
   since?: string | null;
+  /** YYYYMMDD the owner marked as the first correct day, while it still matters. */
+  correctFrom?: string | null;
   event: string | null;
   /** missing = no such event; unread = the answer was incomplete. */
   from: "analytics" | "auth" | "missing" | "unread";
@@ -133,7 +135,10 @@ export interface EstateBrief {
 }
 
 /** A project's own event name per funnel step; missing steps use the defaults. */
-export type EventMap = Partial<Record<"signup" | "activation" | "paid", string>>;
+export type EventMap = Partial<Record<"signup" | "activation" | "paid", string>> & {
+  /** First day (YYYY-MM-DD) a step's numbers are correct. */
+  correctFrom?: Partial<Record<"signup" | "activation" | "paid", string>>;
+};
 export function funnelEvents(map?: EventMap): Record<"signup" | "activation" | "paid", string[]>;
 export function insightRequests(eventMap?: EventMap): { requests: object[] }[];
 export function cleanLabel(raw: unknown): string;
@@ -142,6 +147,8 @@ export function buildBrief(input: {
   name: string;
   reports: (any[] | undefined)[];
   authSignups?: number | null;
+  /** The 28 days before; null when unknown. */
+  authSignupsBefore?: number | null;
   authUnread?: boolean;
   releases?: string[];
   eventMap?: EventMap;

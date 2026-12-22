@@ -1038,6 +1038,14 @@ await section.screenshot({ path: "live-sources-panels.png" });
   await funnel.getByRole("button", { name: "Save" }).scrollIntoViewIfNeeded();
   await shot("brief-event-names");
   await fits("event names");
+  // A step counted wrongly until last week: its number stays, nothing uses it.
+  const from = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+  await funnel.getByLabel("Correct from (optional)").first().fill(from);
+  await funnel.getByRole("button", { name: "Save" }).click();
+  await funnel.locator("li").filter({ hasText: "Signed up" }).getByText(/^correct from /).waitFor({ timeout: 15000 });
+  check((await bp.getByText(/You marked “.+” as correct from/).count()) >= 1, "correct from: the brief says what is left out");
+  await shot("brief-correct-from");
+  await fits("correct from");
   await bp.evaluate(() =>
     Object.keys(localStorage).filter((k) => k.startsWith("aerie_event_names")).forEach((k) => localStorage.removeItem(k)));
   await bp.close();

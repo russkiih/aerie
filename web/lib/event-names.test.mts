@@ -74,3 +74,12 @@ test("a save tells listeners; blocked storage reports failure", () => {
   saveEventNames(A, "p1", {});
   assert.equal(calls, 1);
 });
+
+test("the day a step became correct is kept with the names, if it is a real day", () => {
+  backing = {};
+  assert.equal(saveEventNames(A, "p1", { correctFrom: { signup: "2026-05-04", paid: "" } }), true);
+  assert.deepEqual(readEventNames(A, "p1"), { correctFrom: { signup: "2026-05-04" } });
+  assert.deepEqual(readEventNames(A, "p2"), {});
+  backing[eventNamesKey(A)] = JSON.stringify({ p1: { correctFrom: { signup: "2026-02-31", paid: 7, other: "2026-05-04" } } });
+  assert.deepEqual(readEventNames(A, "p1"), {});
+});

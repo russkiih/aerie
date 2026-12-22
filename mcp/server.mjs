@@ -111,11 +111,17 @@ const UNTRUSTED =
 const EVENTS_HELP =
   " Optional `events` names the project's own event for a funnel step. `paid` must be a real payment event, never a trial. null in the result means not tracked, not zero.";
 const eventName = z.string().regex(EVENT_NAME);
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const events = z
   .object({
     signup: eventName.optional().describe("Event sent when an account is created"),
     activation: eventName.optional().describe("Event sent when someone first gets real value"),
     paid: eventName.optional().describe("Event sent when a real payment is made, never a trial"),
+    correctFrom: z
+      .object({ signup: day.optional(), activation: day.optional(), paid: day.optional() })
+      .strict()
+      .optional()
+      .describe("First day (YYYY-MM-DD) a step's numbers are right, if the user says it was counted wrongly before. Earlier days are then left out."),
   })
   .strict()
   .optional();

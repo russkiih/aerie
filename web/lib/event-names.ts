@@ -17,6 +17,13 @@ export function isEventName(name: string): boolean {
   return funnelEvents({ signup: name }).signup[0] === name;
 }
 
+/** A real calendar day, YYYY-MM-DD. */
+export function isDay(v: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === v;
+}
+
 // Keep only known steps with usable names, in a fixed order, so the same map
 // always serializes the same way (it is part of the brief cache key).
 function clean(raw: unknown): EventMap {
@@ -25,6 +32,11 @@ function clean(raw: unknown): EventMap {
   for (const step of EVENT_STEPS) {
     const v = (raw as Record<string, unknown>)[step];
     if (typeof v === "string" && isEventName(v.trim())) out[step] = v.trim();
+  }
+  const from = (raw as Record<string, unknown>).correctFrom as Record<string, unknown> | undefined;
+  for (const step of EVENT_STEPS) {
+    const v = from?.[step];
+    if (typeof v === "string" && isDay(v)) out.correctFrom = { ...out.correctFrom, [step]: v };
   }
   return out;
 }

@@ -146,3 +146,6 @@ The funnel looks for common names such as `sign_up` and `purchase` (see
 [event-standard.md](event-standard.md)). If yours differ, tell Claude: "in my-app,
 signup is `workspace_created` and paid is `payment_succeeded`". Use a real payment
 event for paid, never a trial. "Not tracked" never means zero.
+
+If a step was counted wrongly for a while, add: "signup is correct from
+2026-01-31". Days before that are then left out of rates and advice.
