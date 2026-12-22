@@ -107,10 +107,11 @@ export function SiteFooter() {
 
       <p className="mx-auto mt-10 max-w-md text-center text-[11.5px] leading-relaxed text-faint">
         Aerie reads your Google data directly in your browser and never writes
-        to it. Your Google Cloud access token stays in the browser — the hosted
-        version sends only a limited identity token to check your subscription,
-        and stores nothing but your email and plan. Self-hosted builds contact
-        no server at all.
+        to it. The Google token that can read your projects stays in the browser.
+        The hosted version sends a token that only says who you are, and stores
+        your email, your plan and how many AI analyses you used. Its included AI
+        analyst sends the project summary you ask about to Google&apos;s Gemini.
+        Self-hosted builds contact no server of ours.
       </p>
 
       <p className="mt-5 pb-10 text-center text-[11px] text-faint">
