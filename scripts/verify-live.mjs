@@ -111,13 +111,13 @@ function insightReport(b, r) {
   const sum = (i) => Object.values(b.source).reduce((s, v) => s + v[i], 0);
   const metadata = { timeZone: "America/Los_Angeles" };
   if (dims[0] === "date") {
-    // 35 days ending on the property's yesterday, a gently uneven week.
+    // 56 days ending on the property's yesterday, a gently uneven week.
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: metadata.timeZone }).format(new Date());
     const wave = [0.9, 1.05, 1.1, 1, 1.05, 0.95, 0.95];
     const rows = [];
-    for (let i = 35; i >= 1; i--) {
+    for (let i = 56; i >= 1; i--) {
       const n = (sum(i <= 7 ? 0 : 1) / 7) * wave[i % 7];
-      rows.push(row([ymd(new Date(Date.parse(today) - i * 86400000))], [n, n * 0.6]));
+      rows.push(row([ymd(new Date(Date.parse(today) - i * 86400000))], [n, n * 0.6, n * 40]));
     }
     return { metadata, rows };
   }
