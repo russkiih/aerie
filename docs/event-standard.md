@@ -1,0 +1,63 @@
+# The Aerie event standard
+
+Aerie reads what your project already sends to Google Analytics 4. It has no
+tracking script of its own. To fill in the funnel, a project needs four events,
+each sent once, at the moment the thing really happens.
+
+| Step | Event | When to send it | Parameters |
+| --- | --- | --- | --- |
+| Signed up | `sign_up` | A new account has been created. Not on sign-in. | `method`: `google`, `password`, … |
+| Activated | `activate` | The first time this person gets real value. Once per person. | `action`: what they did, e.g. `first_export` |
+| Started paying | `begin_checkout` | The checkout opens. | `plan`, `value`, `currency` |
+| Paid | `purchase` | The first payment succeeds. Not on renewals. | `transaction_id`, `value`, `currency`, `plan` |
+
+Visits need nothing extra: GA4 records them by itself. `begin_checkout` is
+recorded for later use and is not shown in the funnel yet.
+
+## Rules
+
+1. **One name per step.** Aerie also recognises common older names (`signup`,
+   `account_created`, `activated`, `subscribe`, …) but uses only one per step, the
+   one with the most people, so sending two never counts anyone twice.
+2. **No personal data.** Never send an email, name, phone number, IP address or
+   free text a user typed, in a parameter or in a page address.
+3. **Signup means created.** With Firebase Auth, send it only when
+   `getAdditionalUserInfo(result)?.isNewUser` is true.
+4. **Paid is confirmed, and counted once.** Send `purchase` after the payment
+   provider confirms it. Always include `transaction_id`: GA4 uses it to drop
+   repeats when someone reloads the thank-you page.
+5. **Leave your own testing out.** Do not start Analytics on `localhost`.
+
+## Example (Firebase web SDK)
+
+```js
+import { getAnalytics, isSupported, logEvent } from "firebase/analytics";
+import { getAdditionalUserInfo, signInWithPopup } from "firebase/auth";
+
+const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const analytics = !local && (await isSupported()) ? getAnalytics(app) : null;
+const track = (name, params) => analytics && logEvent(analytics, name, params);
+
+const result = await signInWithPopup(auth, provider);
+if (getAdditionalUserInfo(result)?.isNewUser) track("sign_up", { method: "google" });
+
+// the first time this person gets real value: remember it on their profile
+if (!profile.activatedAt) track("activate", { action: "first_export" });
+
+track("purchase", { transaction_id: order.id, value: 19, currency: "USD", plan: "monthly" });
+```
+
+## Keeping the source right
+
+After a payment page such as Stripe Checkout sends someone back, GA4 can credit
+the visit to the payment page. In GA4, open **Admin → Data streams → your stream
+→ Configure tag settings → List unwanted referrals** and add
+`checkout.stripe.com`. Aerie's funnel uses the source that first brought each
+person, so older data is not affected by this.
+
+## How Aerie counts
+
+- The funnel covers the last 28 complete days and counts **people**, not events.
+- Steps are people who did each thing in that window, not a strict sequence.
+- A step with no event shows "not tracked", never zero. For signups, Aerie falls
+  back to the number of new Firebase Auth accounts.
