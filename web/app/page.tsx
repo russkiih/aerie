@@ -29,7 +29,7 @@ const FAQ_LD = {
       name: "What do you store?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "Your email address and your subscription status. Nothing else. Your project data is read by your browser and never passes through our servers.",
+        text: "Your email address, your subscription status and how many AI analyses you used this month. Nothing else. Your browser reads your project data straight from Google. Only when you run the included AI analyst does that project's summary pass through our server to the AI, and we do not store it.",
       },
     },
     {

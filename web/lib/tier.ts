@@ -6,9 +6,8 @@
 // and they never call the billing backend at all.
 //
 // Entitlement comes from the billing Functions (see /functions), keyed by the
-// verified email behind the Google token the dashboard already holds. It is
-// deliberately NOT read from localStorage any more: a value the browser owns
-// is a value the browser can edit.
+// verified email behind an identity-only Google token. localStorage only holds
+// the last confirmed answer, for when it cannot be checked.
 //
 // Worth being honest about the limit, though — this raises the bar, it is not
 // a lock. Everything Aerie renders is computed in the browser from the user's
@@ -16,7 +15,7 @@
 // enforcement would require the server to fetch your data, which is exactly
 // the architecture this project refuses.
 
-import { backendToken } from "./oauth";
+import { clearIdentity, identityToken, UNCONFIRMED } from "./oauth";
 
 export const IS_CLOUD = process.env.NEXT_PUBLIC_AERIE_CLOUD === "1";
 
@@ -39,41 +38,65 @@ export function initialTier(): Tier {
   return IS_CLOUD ? "free" : "pro";
 }
 
-// Ask the backend what this token's owner is entitled to. Fails closed.
-export async function fetchTier(googleToken: string): Promise<Tier> {
-  if (!IS_CLOUD) return "pro";
+// ── the last plan Aerie confirmed ───────────────────────────────────────────
+// Shown while the plan can't be checked, so a subscriber is never quietly
+// downgraded because Google's window was blocked. For a week only, and only a
+// display: checkout and the included analyst check the plan on the server.
+const PLAN_KEY = "aerie_plan_v1";
+const PLAN_DAYS = 7;
+
+export function lastKnownTier(email: string): Tier | null {
   try {
-    // Send an identity-only token when we can mint one silently; fall back to
-    // the full cloud-platform token so a failure here never costs a
-    // subscriber their entitlement (see oauth.ts backendToken()).
-    const token = await backendToken(googleToken);
+    const p = JSON.parse(localStorage.getItem(PLAN_KEY) || "null");
+    const age = Date.now() - p?.at;
+    if (p?.email === email.toLowerCase() && (p.tier === "pro" || p.tier === "free") && age >= 0 && age < PLAN_DAYS * 86_400_000)
+      return p.tier;
+  } catch {}
+  return null;
+}
+
+// Ask the backend what this person is entitled to. null = could not be
+// confirmed, which is not the same as "free".
+export async function fetchTier(
+  email: string | undefined,
+  interactive = false
+): Promise<Tier | null> {
+  if (!IS_CLOUD) return "pro";
+  const token = await identityToken(email, interactive);
+  if (!token || !email) return null;
+  try {
     const r = await fetch(`${FN}/tier`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ googleToken: token }),
     });
+    if (r.status === 401) clearIdentity();
+    if (!r.ok) return null;
     const d = await r.json();
-    return d && d.tier === "pro" ? "pro" : "free";
+    if (d?.tier !== "pro" && d?.tier !== "free") return null;
+    try {
+      localStorage.setItem(PLAN_KEY, JSON.stringify({ email: email.toLowerCase(), tier: d.tier, at: Date.now() }));
+    } catch {}
+    return d.tier;
   } catch {
-    return "free";
+    return null;
   }
 }
 
 // Hand off to Stripe Checkout. Resolves only on failure — on success the
 // browser has already navigated away.
 export async function startCheckout(
-  googleToken: string,
+  email: string | undefined,
   plan: Plan
 ): Promise<never | void> {
-  // Send an identity-only token when we can mint one silently; fall back to
-  // the full cloud-platform token so a failure here never costs a
-  // subscriber their entitlement (see oauth.ts backendToken()).
-  const token = await backendToken(googleToken);
+  const token = await identityToken(email, true);
+  if (!token) throw new Error(UNCONFIRMED);
   const r = await fetch(`${FN}/checkout`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ googleToken: token, plan }),
   });
+  if (r.status === 401) clearIdentity();
   const d = await r.json().catch(() => ({}));
   if (!d.url) {
     // The backend's token errors are accurate but unhelpful to a user — the

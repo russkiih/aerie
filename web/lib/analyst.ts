@@ -7,7 +7,7 @@
 // The provider is auto-detected from the key's prefix.
 
 import Anthropic from "@anthropic-ai/sdk";
-import { backendToken } from "./oauth";
+import { clearIdentity, identityToken, UNCONFIRMED } from "./oauth";
 
 // The billing Functions base — same host the tier/checkout calls use.
 const FN = "https://us-central1-aerie-dashboard-app.cloudfunctions.net";
@@ -298,20 +298,19 @@ export function analystErrorMessage(e: unknown): string {
   return e instanceof Error ? e.message : "Something went wrong.";
 }
 
-// Cloud Pro analyst: the browser sends its verified Google token plus the same
+// Cloud Pro analyst: the browser sends an identity-only Google token plus the same
 // metrics snapshot the BYOK path builds, and the Function relays Gemini's
 // stream. The provider key never touches the browser here.
 export async function runAnalystViaCloud(
-  googleToken: string,
+  email: string | undefined,
   payload: object,
   onText: (delta: string) => void
 ): Promise<string> {
+  // Identity only: the full token never goes to our server (see oauth.ts).
+  const token = await identityToken(email, true);
+  if (!token) throw new Error(UNCONFIRMED);
   let res: Response;
   try {
-    // Send an identity-only token when we can mint one silently; fall back
-    // to the full cloud-platform token so a failure here never costs a
-    // subscriber their entitlement (see oauth.ts backendToken()).
-    const token = await backendToken(googleToken);
     res = await fetch(`${FN}/analyst`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -321,6 +320,7 @@ export async function runAnalystViaCloud(
     // Offline, DNS, CORS — never surface the browser's raw "Failed to fetch".
     throw new Error("The analyst is unavailable right now — try again shortly.");
   }
+  if (res.status === 401) clearIdentity();
   if (res.status === 429) throw new QuotaExhaustedError();
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));

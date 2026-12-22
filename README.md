@@ -27,9 +27,10 @@ $19 month-to-month) unlocks unlimited projects and the hosted AI analyst.
   (Firestore `listCollectionIds` and Identity Toolkit `accounts:query` reject
   that one), so the grant permits writes even though Aerie only ever issues
   reads. The access token stays in the browser for the session, cached with
-  expiry so reloads don't re-prompt; it is never sent to Aerie's backend — the
-  cloud build mints a separate identity-only token (`openid email profile`) for
-  the billing endpoints.
+  expiry so reloads don't re-prompt; it is never sent to Aerie's backend. The
+  cloud build asks Google for a separate identity-only token (`openid email
+  profile`) for its plan, checkout and AI analyst endpoints, refuses it if it
+  carries anything more, and says so on screen when it cannot get one.
 - **Overview** — projects, total users, apps, Firestore documents, and GA4
   active users / events across the whole estate, plus an account-wide traffic
   chart (metric toggle: Active / New users / Events · range toggle: 7 / 28 / 90

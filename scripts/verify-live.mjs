@@ -91,13 +91,44 @@ const browser = await chromium.launch({ executablePath: EXE, headless: true });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1.5 });
 const page = await ctx.newPage();
 
+// Google sign-in. localStorage "mock_gis" picks how it answers a request for the
+// identity-only token: "ok" (default) | "click" (its window only opens after a
+// click) | "wide" (carries every permission) | "other" (another account) |
+// "hang" (never answers) | "off" (the script is blocked).
+let gisBlocked = false;
+await ctx.route(/accounts\.google\.com\/gsi\/client/, (route) =>
+  gisBlocked ? route.abort() : route.fulfill({
+    contentType: "text/javascript",
+    body: `window.google = { accounts: { oauth2: {
+      revoke() {},
+      initTokenClient: (c) => ({ requestAccessToken() {
+        const mode = localStorage.getItem("mock_gis") || "ok";
+        (window.gisAsked = window.gisAsked || []).push({ scope: c.scope, granted: c.include_granted_scopes, hint: c.login_hint, prompt: c.prompt });
+        if (mode === "hang") return;
+        if (mode === "click" && c.prompt === "none") return setTimeout(() => c.error_callback({ type: "popup_failed_to_open" }));
+        const narrow = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile";
+        setTimeout(() => c.callback({
+          access_token: mode === "wide" ? "id-wide" : mode === "other" ? "id-other" : "id-only", expires_in: 3599,
+          scope: mode === "wide" ? narrow + " https://www.googleapis.com/auth/cloud-platform" : narrow }));
+      } }),
+    } } };`,
+  })
+);
+// Every Google token that reaches Aerie's own backend.
+const sentToBackend = new Set();
+ctx.on("request", (r) => {
+  if (/cloudfunctions\.net\/(tier|checkout|analyst)/.test(r.url()) && r.method() === "POST")
+    sentToBackend.add(JSON.parse(r.postData() || "{}").googleToken);
+});
+
 await ctx.route(/googleapis\.com/, async (route) => {
   const req = route.request();
   if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS, body: "" });
   const url = req.url();
   let m;
 
-  if (url.includes("/oauth2/v3/userinfo")) return j(route, { email: "russ@aerie.dev", name: "Russ" });
+  if (url.includes("/oauth2/v3/userinfo"))
+    return j(route, { email: req.headers().authorization === "Bearer id-other" ? "someone@else.dev" : "russ@aerie.dev", name: "Russ" });
 
   if (url.startsWith("https://firebase.googleapis.com/v1beta1/projects?"))
     return j(route, { results: [{ projectId: d.id, projectNumber: d.number, displayName: d.name, state: "ACTIVE" }] });
@@ -707,6 +738,69 @@ await section.screenshot({ path: "live-sources-panels.png" });
   // localStorage is shared across pages on this origin — leave it clean.
   await dp.evaluate(() => localStorage.removeItem("aerie_user_baselines_v1"));
   await dp.close();
+}
+
+// Aerie's backend only ever gets the identity-only token. When there is none,
+// the last confirmed plan stays and the page says it could not confirm it.
+{
+  const tp = await ctx.newPage();
+  const say = (ok, what) => console.log(`${ok ? "OK " : "MISSING"} ${what}`);
+  const open = async (mode, { plan, ageDays = 0, width = 1440 } = {}) => {
+    await tp.setViewportSize({ width, height: 900 });
+    await tp.goto(TARGET);
+    await tp.evaluate(([m, p, at]) => {
+      localStorage.setItem("aerie_token_v3", JSON.stringify({ token: "mock", exp: Date.now() + 3600000 }));
+      localStorage.setItem("aerie_id_token_v1", JSON.stringify({ token: "old-wide", exp: Date.now() + 3600000 }));
+      localStorage.removeItem("aerie_id_token_v2");
+      localStorage.removeItem("aerie_plan_v1");
+      if (p) localStorage.setItem("aerie_plan_v1", JSON.stringify({ email: "russ@aerie.dev", tier: p, at }));
+      localStorage.setItem("mock_gis", m);
+    }, [mode, plan, Date.now() - ageDays * 86400000]);
+    await tp.reload();
+    await tp.waitForSelector("text=TakeoffConvert", { timeout: 20000 });
+  };
+  const note = tp.getByText("Couldn't confirm your plan");
+  const free = tp.getByText("Free plan · Upgrade");
+  MOCK_TIER = "pro";
+
+  await open("click", { plan: "pro" });
+  await note.waitFor({ timeout: 15000 });
+  say((await free.count()) === 0, "blocked window: the last known Pro plan stays");
+  const asked = await tp.evaluate(() => window.gisAsked);
+  say(asked.length > 0 && asked.every((a) => a.granted === false && a.scope === "openid email profile" && a.hint === "russ@aerie.dev"), "asks Google for identity only, for this account");
+  for (const w of [360, 390, 1440]) {
+    await tp.setViewportSize({ width: w, height: 900 });
+    say(await tp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `plan note: no sideways scroll at ${w}px`);
+    if (w !== 360) await tp.screenshot({ path: `plan-note-${w}.png` });
+  }
+  await tp.getByRole("button", { name: "Confirm with Google" }).click();
+  await note.waitFor({ state: "detached", timeout: 15000 });
+  say((await free.count()) === 0, "a click confirms the plan");
+
+  await open("click", { plan: "pro", ageDays: 8 });
+  await note.waitFor({ timeout: 15000 });
+  say((await free.count()) > 0, "a plan confirmed over a week ago is not trusted");
+
+  for (const mode of ["wide", "other", "hang"]) {
+    await open(mode, { plan: "pro" });
+    await note.waitFor({ timeout: 15000 });
+    say((await free.count()) === 0, `Google answers "${mode}": nothing sent, plan unconfirmed`);
+  }
+  gisBlocked = true;
+  await open("off");
+  await note.waitFor({ timeout: 15000 });
+  await free.click();
+  await tp.getByRole("button", { name: /Start 7-day trial/ }).click();
+  await tp.getByText(/Google didn't confirm who you are/).waitFor({ timeout: 15000 });
+  say(true, "checkout without an identity token says so");
+  gisBlocked = false;
+  await tp.evaluate(() => localStorage.setItem("mock_gis", "click"));
+  MOCK_TIER = "free";
+  await tp.getByRole("button", { name: /Start 7-day trial/ }).click();
+  await tp.waitForURL(/checkout\.stripe\.com/, { timeout: 15000 });
+  say(true, "checkout works once Google confirms");
+  say(sentToBackend.size === 1 && sentToBackend.has("id-only"), `backend only ever got the identity-only token (${[...sentToBackend].join(", ")})`);
+  await tp.close();
 }
 
 console.log("DONE");
