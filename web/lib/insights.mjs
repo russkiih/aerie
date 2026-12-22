@@ -5,7 +5,8 @@
 // Honesty rules, enforced here so no caller can forget them:
 //  - "Normal" is the project's own previous four weeks, never a benchmark.
 //  - A change is only called unusual when it is outside every one of those
-//    weeks AND too big to be counting noise.
+//    weeks AND too big to be counting noise or the project's usual week-to-week
+//    swings. An ordinary week should pass for a change at most 1 time in 20.
 //  - A driver is where the change shows up in the numbers, not proof of why.
 //  - Small samples say so instead of producing a percentage.
 
@@ -301,6 +302,9 @@ const DIMENSIONS = [
 
 // ── the change against normal ───────────────────────────────────────────────
 
+// Student's t, 95% both ways, by the number of earlier weeks (one less degree).
+const SWING_LIMIT = { 2: 12.71, 3: 4.3, 4: 3.18 };
+
 function readChange(days) {
   const current = sum(days.slice(-WEEK_DAYS), (d) => d.visits);
   const weeks = [];
@@ -332,8 +336,16 @@ function readChange(days) {
   }
   const z = enough ? (current - normal) / Math.sqrt(Math.max(1, normal, bumpy) * (1 + 1 / n)) : 0;
   const p = pct(current, normal);
+  // Whole weeks swing too (a launch, a holiday, a post that did well), which
+  // the days inside them do not show. Compared as ratios with the few earlier
+  // weeks there are, so that an ordinary week is called a change at most about
+  // 1 time in 20. Visits stopping altogether needs no such proof.
+  const logs = known.map((v) => Math.log(v + 0.5));
+  const mid = sum(logs) / (n || 1);
+  const swing = enough ? Math.sqrt((sum(logs, (v) => (v - mid) ** 2) / (n - 1)) * (1 + 1 / n)) : 0;
+  const beyondSwings = current === 0 || Math.abs(Math.log(current + 0.5) - mid) >= SWING_LIMIT[n] * swing;
   let unusual =
-    enough && big && Math.abs(z) >= 3 && (current > high || current < low) && Math.abs(p ?? 100) >= 20;
+    enough && big && Math.abs(z) >= 3 && beyondSwings && (current > high || current < low) && Math.abs(p ?? 100) >= 20;
 
   // GA4 can take a day or two to finish counting yesterday. If a drop is only
   // yesterday being short, it is not news yet.

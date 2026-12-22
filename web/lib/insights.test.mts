@@ -557,3 +557,18 @@ test("a week that could not be checked is not called free of automated visits", 
   assert.equal(b.change.engaged?.peopleOnly, false);
   assert.ok(b.checks.some((c) => /how many of this week's visits look automated/.test(c)));
 });
+
+test("ordinary weeks are called a change at most about 1 time in 20", () => {
+  let seed = 7;
+  const u = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296 || 1e-9;
+  const g = () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u());
+  for (const swing of [0.1, 0.2, 0.3, 0.5]) {
+    let alarms = 0;
+    for (let i = 0; i < 1000; i++) {
+      const week = [0, 1, 2, 3, 4].map(() => (400 / 7) * Math.exp(swing * g()));
+      const b = make({ days: (a: number) => Math.max(0, Math.round(week[Math.floor((a - 1) / 7)] + 7 * g())) });
+      if (b.status === "change") alarms++;
+    }
+    assert.ok(alarms <= 65, `${alarms} of 1000 at a swing of ${swing}`);
+  }
+});
