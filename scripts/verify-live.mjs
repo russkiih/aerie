@@ -1153,6 +1153,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
   noUserInfo = false;
   await tp.getByRole("button", { name: "Confirm with Google" }).click();
   await ask.waitFor({ state: "detached", timeout: 15000 });
+  await upgrade.waitFor({ state: "detached", timeout: 15000 }); // "Checking…" comes first
   say((await upgrade.count()) === 0 && (await free.count()) === 0, "and one click brings Pro back");
   // Signing out with Google's sign-in window still open.
   await tp.evaluate(() => localStorage.setItem("mock_wait", "2000"));
