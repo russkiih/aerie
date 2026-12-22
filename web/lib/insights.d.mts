@@ -1,0 +1,110 @@
+export const WEEK_DAYS: 7;
+export const BASE_WEEKS: 4;
+export const FUNNEL_DAYS: 28;
+export const MIN_VISITS: number;
+export const MIN_STEP: number;
+export const FUNNEL_EVENTS: Record<"signup" | "activation" | "paid", string[]>;
+
+export type DimensionKey = "source" | "page" | "country" | "device";
+export type StepKey = "visit" | "signup" | "activation" | "paid";
+
+export interface FunnelStep {
+  key: StepKey;
+  label: string;
+  /** People who did this in the last 28 days. null = not tracked. */
+  users: number | null;
+  previous: number | null;
+  event: string | null;
+  from: "analytics" | "auth" | "missing";
+}
+export interface SourceRow {
+  source: string;
+  visit: number;
+  signup: number | null;
+  activation: number | null;
+  paid: number | null;
+}
+export interface Funnel {
+  days: number;
+  steps: FunnelStep[];
+  sources: SourceRow[];
+}
+export interface Dropoff {
+  from: StepKey;
+  to: StepKey;
+  fromLabel: string;
+  toLabel: string;
+  fromUsers: number;
+  toUsers: number;
+  rate: number;
+  previousRate: number | null;
+  worse: boolean;
+}
+export interface EvidenceRow {
+  label: string;
+  current: number;
+  /** Visits in a normal week; null when there is no history. */
+  normal: number | null;
+}
+export interface Brief {
+  id: string;
+  name: string;
+  status: "change" | "steady" | "small" | "nodata";
+  headline: string;
+  likely: string[];
+  bots: boolean;
+  change: {
+    current: number;
+    normal: number;
+    weeks: number;
+    low: number;
+    high: number;
+    late: boolean;
+    unusual: boolean;
+    pct: number | null;
+    direction: "up" | "down" | "flat";
+    enoughHistory: boolean;
+    enoughVisits: boolean;
+    engagedRate: number | null;
+  };
+  driver: {
+    dimension: DimensionKey;
+    label: string;
+    current: number;
+    normal: number;
+    share: number;
+  } | null;
+  funnel: Funnel;
+  dropoff: Dropoff | null;
+  action: {
+    priority: number;
+    text: string;
+    evidence: DimensionKey | "funnel" | "visits";
+  };
+  checks: string[];
+  evidence: Record<DimensionKey, EvidenceRow[]> & {
+    days: { date: string; visits: number }[];
+  };
+}
+export interface EstateBrief {
+  headline: string;
+  current: number;
+  normal: number;
+  projects: number;
+  moved: number;
+  top: { id: string; name: string; action: Brief["action"] } | null;
+  order: string[];
+}
+
+export function insightRequests(): { requests: object[] }[];
+export function cleanLabel(raw: unknown): string;
+export function buildBrief(input: {
+  id: string;
+  name: string;
+  reports: (any[] | undefined)[];
+  authSignups?: number | null;
+  releases?: string[];
+  now?: number;
+}): Brief;
+export function buildEstateBrief(briefs: Brief[]): EstateBrief;
+export function buildPrompt(briefs: Brief[]): string;
