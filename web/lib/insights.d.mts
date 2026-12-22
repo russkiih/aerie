@@ -15,7 +15,8 @@ export interface FunnelStep {
   users: number | null;
   previous: number | null;
   event: string | null;
-  from: "analytics" | "auth" | "missing";
+  /** missing = no such event; unread = the answer was incomplete. */
+  from: "analytics" | "auth" | "missing" | "unread";
 }
 export interface SourceRow {
   source: string;
@@ -115,6 +116,7 @@ export function buildBrief(input: {
   name: string;
   reports: (any[] | undefined)[];
   authSignups?: number | null;
+  authUnread?: boolean;
   releases?: string[];
   eventMap?: EventMap;
   now?: number;

@@ -267,3 +267,14 @@ test("401, missing scope and forbidden drop the cached sign-in", async () => {
     assert.equal(n, resets, `${status} ${reason}`);
   }
 });
+
+test("different event names are never masked into one", async () => {
+  const { analytics } = setup({ ga: () => reply({ kind, rowCount: 2, rows: [row(["checkoutStep1Completed"], [9, 3]), row(["onboardingStep2Completed"], [7, 2])] }) });
+  assert.deepEqual((await analytics.recentEvents("demo-one")).events.map((e) => e.event), ["checkoutStep1Completed", "onboardingStep2Completed"]);
+  assert.deepEqual((await analytics.top("demo-one", "event", 7, 10)).rows.map((r) => r.users), [3, 2]);
+});
+
+test("when every project fails, the error still names the projects", async () => {
+  const e = await failure(setup({ projects: ["demo-one"], details: () => reply({}, 500) }).analytics.estateBrief());
+  assert.match(e.message, /demo-one/);
+});

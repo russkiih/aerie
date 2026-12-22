@@ -625,7 +625,7 @@ function FunnelPanel({
     n == null ? (
       <>
         <span aria-hidden="true" className="text-faint">-</span>
-        <span className="sr-only">not tracked</span>
+        <span className="sr-only">not known</span>
       </>
     ) : (
       count(n)
@@ -653,7 +653,7 @@ function FunnelPanel({
               </span>
               <span className="shrink-0 text-right">
                 {s.users == null ? (
-                  <span className="text-faint">not tracked</span>
+                  <span className="text-faint">{s.from === "missing" ? "not tracked" : "unknown"}</span>
                 ) : (
                   <>
                     <span className="text-[11.5px] text-faint">{stepRate(funnel.steps, i)}</span>
@@ -729,7 +729,7 @@ function FunnelPanel({
           </table>
           {gaps && (
             <p className="mt-1.5 text-[11.5px] leading-snug text-faint">
-              A dash means that step is not tracked by source.
+              A dash means that number is not known for that source.
             </p>
           )}
         </div>

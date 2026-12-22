@@ -316,8 +316,14 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
       }
     }));
     if (stop) throw stop;
-    if (!briefs.length && firstError) throw firstError;
+    if (!briefs.length && firstError) {
+      if (!(firstError instanceof AnalyticsError)) throw firstError;
+      const ids = projects.slice(0, 30).map((p) => p.id).join(", ");
+      throw new AnalyticsError(firstError.code, `${firstError.message} No project could be read. Projects this identity can see: ${ids}${all.length > 30 ? ", and more" : ""}.`);
+    }
 
+    if (!all.length)
+      return { headline: "This Google identity cannot see any Firebase projects.", complete: true, projects: [], notLinked, failed, skipped: 0 };
     const skipped = all.length - projects.length;
     const missing = failed.length + skipped;
     const warning = missing ? `${missing} of ${all.length} projects could not be read, so this is not the whole picture. ` : "";
@@ -412,10 +418,12 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
   // Rows whose cleaned labels are the same become one row. Counts add up;
   // people do not (one person can be in both), so users becomes null.
   // If some rows were never read, any count may be missing a part of itself.
-  function mergeRows(rows, count, complete) {
+  // Event names are the project's own code, so a real one is never masked.
+  function mergeRows(rows, count, complete, events = false) {
     const out = new Map();
     for (const r of rows || []) {
-      const label = cleanLabel(dimension(r, 0));
+      const raw = dimension(r, 0);
+      const label = events && EVENT_NAME.test(raw) ? raw : cleanLabel(raw);
       const seen = out.get(label);
       const n = num(r, 0);
       const users = r.metricValues?.length > 1 ? num(r, 1) : undefined;
@@ -451,7 +459,7 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
       complete = r.rowCount === undefined ? got.length < PAGE_ROWS : all.length >= Number(r.rowCount);
       if (!got.length) break;
     }
-    const rows = mergeRows(all, spec.count, complete);
+    const rows = mergeRows(all, spec.count, complete, dim === "event");
     const shown = rows.slice(0, Math.min(max, MAX_ROWS));
     return {
       project, dimension: dim, days, complete, rows: shown,
@@ -473,7 +481,7 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
       limit: PAGE_ROWS,
     });
     const complete = Number(r.rowCount || 0) <= (r.rows?.length || 0);
-    const rows = mergeRows(r.rows, "count", complete);
+    const rows = mergeRows(r.rows, "count", complete, true);
     return {
       project,
       window: "last 30 minutes",

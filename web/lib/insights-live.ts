@@ -23,6 +23,8 @@ export interface BriefProject {
   /** The Analytics property's zone, so signups use the same calendar days. */
   timeZone?: string;
   userCount: number | null;
+  /** Which totals failed to load, so unknown never reads as none. */
+  unread?: { users: boolean };
 }
 
 const TTL_MS = 30 * 60_000;
@@ -94,7 +96,8 @@ async function readBrief(token: string, p: BriefProject, eventMap: EventMap): Pr
     (p.userCount || 0) > 0 ? newAccounts(token, p) : null,
     releaseTimes(token, p.id),
   ]);
-  return buildBrief({ id: p.id, name: p.name, reports, authSignups, releases, eventMap });
+  const authUnread = !!p.unread?.users || ((p.userCount || 0) > 0 && authSignups === null);
+  return buildBrief({ id: p.id, name: p.name, reports, authSignups, authUnread, releases, eventMap });
 }
 
 async function runBatch(

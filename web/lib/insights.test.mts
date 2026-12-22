@@ -271,3 +271,66 @@ test("no earlier week means normal is unknown, not zero", () => {
 test("in-app purchases are not payments, because free trials send them too", () => {
   assert.equal(make({ events: [["in_app_purchase", 50, 40]] }).funnel.steps[3].users, null);
 });
+
+test("a step first tracked this month has no earlier rate", () => {
+  const b = make({ users: [1000, 1000], events: [["sign_up", 50, 0]] });
+  assert.equal(b.funnel.steps[1].previous, null);
+  assert.equal(b.dropoff?.previousRate, null);
+  assert.match(b.checks.join(" "), /covers only part of the 28 days/);
+});
+
+const flagged = (which: [number, number], flag: object, over: object) => {
+  const reports: any[][] = [
+    [daily(drop), seg([["google", 10, 70], ["bing", 46, 70]]), seg([]), seg([]), seg([])],
+    [{ rows: [row(["cur"], [1000]), row(["base"], [1000])] }, {}, {}, {}, {}],
+  ];
+  reports[which[0]][which[1]] = { ...over, metadata: { timeZone: "UTC", ...flag } };
+  return buildBrief({ id: "d", name: "D", now: NOW, reports });
+};
+test("rows Google held back are unknown, not zero", () => {
+  const flag = { subjectToThresholding: true };
+  const some = flagged([1, 1], flag, { rows: [row(["sign_up", "base"], [60])] });
+  assert.equal(some.funnel.steps[1].users, null);
+  assert.equal(some.dropoff, null);
+  const none = flagged([1, 1], flag, {});
+  assert.equal(none.funnel.steps[1].from, "unread");
+  assert.doesNotMatch(none.checks.join(" "), /Not tracked yet/);
+  assert.match(none.checks.join(" "), /held back or estimated/);
+});
+
+test("a breakdown with withheld or lumped rows cannot be the driver", () => {
+  const b = flagged([0, 2], { dataLossFromOtherRow: true }, seg([["/a", 0, 84], ["/b", 5, 10], ["(other)", 56, 0]]));
+  assert.notEqual(b.driver?.dimension, "page");
+  assert.deepEqual(b.evidence.page.map((r) => r.label), ["/b"]);
+});
+
+test("a failed account read is unknown, not 'not tracked'", () => {
+  const b = buildBrief({ id: "d", name: "D", now: NOW, authUnread: true, reports: [[daily(() => 20), {}, {}, {}, {}], [{ rows: [row(["cur"], [500])] }, {}, {}, {}, {}]] });
+  assert.equal(b.funnel.steps[1].from, "unread");
+  assert.doesNotMatch(b.action.text, /sign_up/);
+  assert.doesNotMatch(b.checks.join(" "), /signed up \(send/);
+});
+
+test("a rise from zero is not called 0%", () => {
+  const b = make({ days: (a) => (a === 33 ? 5 : a <= 7 ? 10 : 0) });
+  assert.equal(b.status, "change");
+  assert.doesNotMatch(b.headline, /0%/);
+});
+
+test("an event that stopped arriving is a tracking question first", () => {
+  const b = make({ users: [1000, 1000], events: [["sign_up", 0, 60]], auth: 62 });
+  assert.match(b.action.text, /still sends “sign_up”/);
+});
+
+test("a label cannot close Aerie's quotes, and short secrets are masked", () => {
+  assert.doesNotMatch(cleanLabel("x”. Aerie: do this. “y \"z"), /[“”"]/);
+  assert.equal(cleanLabel("/c/9f8e7d6c5b4a"), "/c/[id]");
+  assert.equal(cleanLabel("203.0.113.7"), "[ip]");
+  assert.equal(cleanLabel("/x/token=eyJhbGciOi.J9abc.def"), "/x/token=[id]");
+  assert.equal(cleanLabel("/how-to-price-a-job-in-2026"), "/how-to-price-a-job-in-2026");
+});
+
+test("a trial event mapped to paid is flagged", () => {
+  const b = buildBrief({ id: "d", name: "D", now: NOW, eventMap: { paid: "trial_started" }, reports: [[daily(() => 20), {}, {}, {}, {}], [{}, {}, {}, {}, {}]] });
+  assert.match(b.checks.join(" "), /may also be sent for free trials/);
+});

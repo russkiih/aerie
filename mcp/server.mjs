@@ -69,7 +69,7 @@ function findProject(projectId) {
 tool(
   "aerie_overview",
   "Firebase estate overview",
-  "Account-wide rollup across every Firebase project: project count, app count, platform breakdown, how many have Firestore / GA4 / live hosting. A part the CLI could not read shows as empty or not configured. Needs the Firebase CLI.",
+  "Account-wide rollup across every Firebase project: project count, app count, platform breakdown, how many have Firestore / GA4 / live hosting. partlyUnread counts projects with a part that could not be read; when it is above 0, the totals are minimums. Needs the Firebase CLI.",
   {},
   () => collectSnapshot().account
 );
@@ -77,7 +77,7 @@ tool(
 tool(
   "aerie_list_projects",
   "List Firebase projects",
-  "List every Firebase project the connected account owns, each enriched with apps, platforms, Firestore status, GA4 wiring and hosting sites. A part the CLI could not read shows as empty or not configured. Needs the Firebase CLI.",
+  "List every Firebase project the connected account owns, each enriched with apps, platforms, Firestore status, GA4 wiring and hosting sites. Parts listed under unread could not be read: they are unknown, not none. Needs the Firebase CLI.",
   {},
   () => listProjects().map(enrichProject)
 );
@@ -85,7 +85,7 @@ tool(
 tool(
   "aerie_get_project",
   "Get one Firebase project",
-  "Full detail for a single project: metadata, apps, Firestore status, GA4 measurement ID and live hosting sites. A part the CLI could not read shows as empty or not configured. Needs the Firebase CLI.",
+  "Full detail for a single project: metadata, apps, Firestore status, GA4 measurement ID and live hosting sites. Parts listed under unread could not be read: they are unknown, not none. Needs the Firebase CLI.",
   { projectId },
   ({ projectId }) => enrichProject(findProject(projectId))
 );
