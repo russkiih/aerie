@@ -44,16 +44,22 @@ export function initialTier(): Tier {
 // display: checkout and the included analyst check the plan on the server.
 const PLAN_KEY = "aerie_plan_v1";
 const PLAN_DAYS = 7;
+// Some browsers (Safari on a phone) never let Google answer without a click.
+// So a Pro plan confirmed this recently is not asked about again; after that
+// Aerie asks while the plan still shows, not once it is gone.
+const QUIET_DAYS = 5;
 
-export function lastKnownTier(email: string): Tier | null {
+export function lastKnownTier(email: string, days = PLAN_DAYS): Tier | null {
   try {
     const p = JSON.parse(localStorage.getItem(PLAN_KEY) || "null");
     const age = Date.now() - p?.at;
-    if (p?.email === email.toLowerCase() && (p.tier === "pro" || p.tier === "free") && age >= 0 && age < PLAN_DAYS * 86_400_000)
+    if (p?.email === email.toLowerCase() && (p.tier === "pro" || p.tier === "free") && age >= 0 && age < days * 86_400_000)
       return p.tier;
   } catch {}
   return null;
 }
+
+export const recentlyPro = (email: string) => lastKnownTier(email, QUIET_DAYS) === "pro";
 
 // Ask the backend what this person is entitled to. null = could not be
 // confirmed, which is not the same as "free".

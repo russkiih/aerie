@@ -12,6 +12,7 @@ import {
   saveEventNames,
   EVENT_STEPS,
 } from "@/lib/event-names";
+import { pinnedFirst, readPinned, savePinned } from "@/lib/pinned-projects";
 import {
   buildEstateBrief,
   buildPrompt,
@@ -121,19 +122,29 @@ function failReason(detail: string) {
 // ── shared bits ─────────────────────────────────────────────────────────────
 
 function Mark({ brief }: { brief: Brief }) {
+  const { current, low, high, late, pct } = brief.change;
   const up = brief.change.direction === "up";
+  // The headline then says the week is outside every earlier one, but not by
+  // enough to be sure. "Steady" next to that reads as a contradiction.
+  const maybe =
+    brief.status === "steady" && !late && Math.abs(pct ?? 0) >= 15 &&
+    (current! > high! || current! < low!);
   const [text, cls] =
     brief.status === "change"
       ? up
         ? ["Up", "bg-ok/15 text-ok"]
         : ["Down", "bg-[#e5534b]/15 text-[#f0716a]"]
+      : maybe
+      ? [up ? "Up, not sure yet" : "Down, not sure yet", "max-w-[82px] bg-panel2 text-center text-muted sm:max-w-none"]
       : [
           { steady: "Steady", small: "Too few", nodata: "No visits", unread: "Incomplete" }[brief.status],
           "bg-panel2 text-muted",
         ];
   return (
     <span
-      className={`shrink-0 whitespace-nowrap rounded-full px-[9px] py-[3px] text-[11px] font-semibold ${cls}`}
+      className={`shrink-0 rounded-[11px] px-[9px] py-[3px] text-[11px] font-semibold ${
+        maybe ? "leading-tight sm:whitespace-nowrap" : "whitespace-nowrap"
+      } ${cls}`}
     >
       {brief.status === "change" && (
         <span aria-hidden="true">{up ? "▲ " : "▼ "}</span>
@@ -227,6 +238,9 @@ export function EstateBrief({
   const withGa = projects.filter((p) => p.traffic);
   const { entries, retry } = useBriefs(token, withGa, email);
   const [all, setAll] = useState(false);
+  const [pins, setPins] = useState<string[]>([]);
+  const more = useRef<HTMLButtonElement>(null);
+  useEffect(() => setPins(readPinned(email)), [email]);
 
   const unlinkedFailed = projects.filter(analyticsFailed);
   const noGa = projects.length - withGa.length - unlinkedFailed.length;
@@ -253,6 +267,21 @@ export function EstateBrief({
     estate && !estate.projects && failed.length
       ? `No visits recorded in the last five weeks on the ${plural(ordered.length, "project")} Aerie could read.`
       : estate?.headline;
+
+  const rows = pinnedFirst(ordered, pins);
+  // A pinned project never ends up behind "Show all".
+  const shown = Math.max(ROWS_SHOWN, rows.filter((b) => pins.includes(b.id)).length);
+  function togglePin(id: string, button: HTMLElement) {
+    if (!email) return;
+    const change = (list: string[]) =>
+      pins.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+    // From storage, so a pin made in another tab isn't lost. If it can't be
+    // saved, the pins on screen are the only ones there are.
+    const next = change(readPinned(email));
+    setPins(savePinned(email, next) ? next : change(pins));
+    // The row moves, or goes behind "Show all": keep the keyboard's place.
+    requestAnimationFrame(() => (button.isConnected ? button : more.current)?.focus());
+  }
 
   return (
     <section aria-label="What happened and what to do" className="mb-[14px]">
@@ -287,12 +316,12 @@ export function EstateBrief({
                   </button>
                 )}
                 <ul className="mt-3">
-                  {(all ? ordered : ordered.slice(0, ROWS_SHOWN)).map((b) => (
-                    <li key={b.id} className="border-b border-line2 last:border-b-0">
+                  {(all ? rows : rows.slice(0, shown)).map((b) => (
+                    <li key={b.id} className="flex items-start gap-1 border-b border-line2 last:border-b-0">
                       <button
                         type="button"
                         onClick={() => onOpen(b.id)}
-                        className={`-mx-2 flex min-h-[48px] w-[calc(100%+16px)] items-start justify-between gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-panel2/60 ${focusRing}`}
+                        className={`-ml-2 flex min-h-[48px] min-w-0 flex-1 items-start justify-between gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-panel2/60 ${focusRing}`}
                       >
                         <span className="min-w-0">
                           <span className="block truncate text-[13px] font-semibold text-ink">
@@ -304,11 +333,28 @@ export function EstateBrief({
                         </span>
                         <Mark brief={b} />
                       </button>
+                      {email && (
+                        <button
+                          type="button"
+                          aria-pressed={pins.includes(b.id)}
+                          aria-label={`Keep ${b.name} at the top`}
+                          title={pins.includes(b.id) ? "Pinned to the top" : "Keep at the top"}
+                          onClick={(e) => togglePin(b.id, e.currentTarget)}
+                          className={`-mr-2 grid h-11 w-10 shrink-0 place-items-center rounded-lg transition-colors hover:text-ink ${
+                            pins.includes(b.id) ? "text-accent" : "text-faint"
+                          } ${focusRing}`}
+                        >
+                          <svg width="15" height="15" viewBox="0 0 16 16" fill={pins.includes(b.id) ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+                            <path d="M5.5 1.8h5l-.7 4.4 2.4 2.6H3.8l2.4-2.6zM8 8.8v5.4" />
+                          </svg>
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
-                {ordered.length > ROWS_SHOWN && (
+                {rows.length > shown && (
                   <button
+                    ref={more}
                     type="button"
                     aria-expanded={all}
                     onClick={() => setAll(!all)}
