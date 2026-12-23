@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Clip from "@/components/Clip";
 import { SiteFooter } from "@/components/SiteFooter";
 import { EstateBrief, ProjectBrief } from "@/components/Brief";
 import { clearBriefs } from "@/lib/insights-live";
@@ -2755,65 +2756,83 @@ function Landing({
       </header>
 
       {/* hero */}
-      <section className="mt-16 text-center sm:mt-24">
-        <div className="inline-flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-1 text-[11px] font-medium text-muted">
-          <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-          Open source · reads only, never writes · read straight from Google in
-          your browser
-        </div>
-        <h1 className="mx-auto mt-6 max-w-3xl text-4xl font-semibold tracking-[-.03em] text-ink sm:text-[52px] sm:leading-[1.08]">
-          Stop checking Firebase one project at a time.
-        </h1>
-        <p className="mx-auto mt-5 max-w-xl text-[16px] leading-relaxed text-muted">
-          Aerie reads your whole Firebase estate live in your browser — every
-          project&apos;s users, traffic, Firestore data and costs in a single
-          view. Open source, and free for your first three projects.
-        </p>
-        <div className="mt-8 flex flex-col items-center gap-3">
-          <button
-            onClick={onConnect}
-            disabled={!configured}
-            className="inline-flex items-center gap-2.5 rounded-xl bg-accent px-7 py-3 text-[15px] font-semibold text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
-          >
-            <GoogleGlyph />
-            Continue with Google
-          </button>
-          <p className="text-[12.5px] text-faint">Free for 3 projects. No card.</p>
-          <a
-            href={GITHUB_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[13px] font-medium text-faint underline decoration-line3 underline-offset-4 hover:text-muted"
-          >
-            Or self-host it free forever ↗
-          </a>
-        </div>
-        {!configured && (
-          <p className="mt-3 text-[11px] text-warn">
-            Sign-in isn&apos;t configured yet (awaiting OAuth Client ID).
+      <section className="mt-10 grid items-center gap-10 sm:mt-16 lg:grid-cols-[1.15fr_1fr] lg:gap-14">
+        <div className="text-center lg:text-left">
+          <h1 className="mx-auto max-w-xl text-4xl font-semibold tracking-[-.03em] text-ink sm:text-[52px] sm:leading-[1.08] lg:mx-0">
+            What happened in your Firebase projects, and what to do first.
+          </h1>
+          <p className="mx-auto mt-5 max-w-xl text-[16px] leading-relaxed text-muted lg:mx-0">
+            Sign in with Google and Aerie checks all your projects at once. It
+            tells you in plain words which ones changed this week and where to
+            look first. Users, traffic, data and costs sit on the same page.
           </p>
-        )}
-        {error && (
-          <p className="mx-auto mt-4 max-w-sm text-[12px] text-warn">{error}</p>
-        )}
+          <div className="mt-8 flex flex-col items-center gap-3 lg:items-start">
+            <button
+              onClick={onConnect}
+              disabled={!configured}
+              className="inline-flex items-center gap-2.5 rounded-xl bg-accent px-7 py-3 text-[15px] font-semibold text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
+            >
+              <GoogleGlyph />
+              Continue with Google
+            </button>
+            <p className="text-[12.5px] text-faint">
+              Free for 3 projects. No card. Open source. Reads only.
+            </p>
+            <a
+              href={GITHUB_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[13px] font-medium text-faint underline decoration-line3 underline-offset-4 hover:text-muted"
+            >
+              Or self-host it free forever ↗
+            </a>
+          </div>
+          {!configured && (
+            <p className="mt-3 text-[11px] text-warn">
+              Sign-in isn&apos;t configured yet (awaiting OAuth Client ID).
+            </p>
+          )}
+          {error && (
+            <p className="mx-auto mt-4 max-w-sm text-[12px] text-warn lg:mx-0">{error}</p>
+          )}
+        </div>
+        <Clip
+          name="what-happened-v1"
+          label="Demo with invented projects. Aerie says Paper Kites is down 57% this week and to check reddit.com first. Opening the project shows reddit.com visits fell from 300 to 60."
+          caption="Invented projects and numbers. Yours show here once you sign in."
+        />
       </section>
 
-      {/* hero shot */}
-      <div className="relative mt-14">
-        <div
-          className="pointer-events-none absolute -top-24 left-1/2 h-64 w-[80%] -translate-x-1/2 rounded-full opacity-60 blur-3xl"
-          style={{ background: "radial-gradient(closest-side, rgba(217,119,87,.14), transparent)" }}
+      {/* ask Claude */}
+      <section className="mt-24 grid items-center gap-10 sm:mt-32 lg:grid-cols-[1fr_1.15fr] lg:gap-14">
+        <div className="lg:order-2">
+          <h2 className="text-2xl font-semibold leading-tight tracking-[-.02em] text-ink sm:text-3xl">
+            Take the numbers to Claude
+          </h2>
+          <p className="mt-4 text-[15.5px] leading-relaxed text-muted">
+            Press <span className="text-ink">Ask Claude</span> and Aerie copies
+            this week&apos;s numbers together with a ready question. Paste it
+            into Claude and ask what you like. Nothing is sent until you paste.
+          </p>
+          <p className="mt-4 text-[15.5px] leading-relaxed text-muted">
+            Use Claude on your computer? You can connect it to Aerie, so it
+            reads the numbers itself when you ask.{" "}
+            <a
+              href={`${GITHUB_URL}/blob/main/docs/connect-claude.md`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-ink underline decoration-line3 underline-offset-4 hover:decoration-accent"
+            >
+              How to connect it ↗
+            </a>
+          </p>
+        </div>
+        <Clip
+          name="ask-claude-v1"
+          label="Demo with invented numbers. Pressing Ask Claude copies the numbers. Pasted into a Claude chat, the answer says what changed, a likely reason marked as a guess, and what to do first."
+          caption="An example answer. Yours depends on your numbers."
         />
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/shots/overview.png"
-          alt="The Aerie dashboard: estate-wide stats, GA4 traffic chart with previous-period comparison, and per-project cards with sparklines"
-          className="relative w-full rounded-[20px] border border-line3 shadow-pop"
-        />
-        <p className="mt-3 text-center text-[12.5px] text-fainter">
-          A real six-project estate, read live. Not a mockup.
-        </p>
-      </div>
+      </section>
 
       {/* villain */}
       <section className="mt-24 sm:mt-32">
@@ -2846,6 +2865,21 @@ function Landing({
           </div>
         </div>
       </section>
+
+      <div className="mt-14">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/shots/overview.png"
+          alt="The Aerie dashboard: estate-wide stats, GA4 traffic chart with previous-period comparison, and per-project cards with sparklines"
+          width={2880}
+          height={2546}
+          loading="lazy"
+          className="h-auto w-full rounded-[20px] border border-line3 shadow-pop"
+        />
+        <p className="mt-3 text-center text-[12.5px] text-faint">
+          A real six-project estate, read live. Not a mockup.
+        </p>
+      </div>
 
       {/* three verbs */}
       <section className="mt-20 grid gap-10 sm:mt-24 sm:grid-cols-3 sm:gap-8">
@@ -2936,6 +2970,7 @@ function Landing({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/shots/modal.png"
+          loading="lazy"
           alt="A project detail view with traffic chart, realtime presence and a streamed AI analysis"
           className="w-full rounded-[20px] border border-line3 shadow-pop"
         />
@@ -2945,6 +2980,7 @@ function Landing({
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src="/shots/breakdowns.png"
+        loading="lazy"
         alt="Per-project breakdowns: pages, sources, countries, devices, operating systems, events and sign-in methods"
         className="mt-16 w-full rounded-[20px] border border-line3 shadow-pop"
       />
@@ -3020,7 +3056,7 @@ function Landing({
               I built Aerie because I was opening six Firebase consoles every
               morning to answer one question. Three years on Firebase, six
               projects of my own, and this is the tool I wanted to exist. Every
-              screenshot on this page is my real estate.
+              dashboard screenshot on this page is my real estate.
             </blockquote>
             <figcaption className="mt-3 text-[13px] text-faint">
               — the developer who built it

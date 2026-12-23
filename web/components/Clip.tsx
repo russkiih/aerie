@@ -1,0 +1,82 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+/**
+ * A short silent demo clip. The still image is all that loads at first; the
+ * video is fetched and played once it is on screen. People who ask for less
+ * motion, or to save data, keep the still image and can press Play.
+ */
+export default function Clip({
+  name,
+  label,
+  caption,
+}: {
+  name: string;
+  label: string;
+  caption: string;
+}) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  // What the visitor last pressed wins over scrolling.
+  const wanted = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    const el = video.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    // React does not write this attribute, and Safari needs it to autoplay.
+    el.muted = true;
+    const saveData = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches || saveData;
+    const seen = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) el.pause();
+        else if (wanted.current ?? !still) el.play().catch(() => {});
+      },
+      { threshold: 0.35 }
+    );
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+
+  function toggle() {
+    const el = video.current;
+    if (!el) return;
+    wanted.current = el.paused;
+    if (el.paused) el.play().catch(() => {});
+    else el.pause();
+  }
+
+  return (
+    <figure className="mx-auto w-full max-w-[430px]">
+      <div className="relative overflow-hidden rounded-[22px] border border-line3 bg-paper shadow-pop">
+        <video
+          ref={video}
+          src={`/clips/${name}.mp4`}
+          poster={`/clips/${name}.webp`}
+          width={720}
+          height={900}
+          muted
+          loop
+          playsInline
+          preload="none"
+          aria-label={label}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          className="block h-auto w-full"
+        />
+      </div>
+      <figcaption className="relative mt-2 flex items-center justify-between gap-3 text-[12.5px] leading-snug text-muted">
+        <span>{caption}</span>
+        <button
+          type="button"
+          onClick={toggle}
+          className="min-h-[40px] shrink-0 rounded-[10px] px-3 font-medium text-ink hover:bg-panel2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          {playing ? "Pause" : "Play"}
+          <span className="sr-only"> the demo</span>
+        </button>
+      </figcaption>
+    </figure>
+  );
+}

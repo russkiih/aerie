@@ -1,0 +1,16 @@
+{
+  "name": "aerie-demo-clips",
+  "private": true,
+  "description": "Build tool for the short clips on the landing page. Not part of the site bundle.",
+  "type": "module",
+  "scripts": {
+    "render": "node render.mjs"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.551",
+    "@remotion/renderer": "4.0.551",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.551"
+  }
+}

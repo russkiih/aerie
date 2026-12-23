@@ -528,7 +528,7 @@ await page.goto(TARGET);
 // Headline and CTA text below track the landing rebuild that moved the
 // branded page to the site root — updated here so the suite fails on real
 // regressions rather than on copy this repo deliberately changed.
-await page.waitForSelector("text=Stop checking Firebase one project at a time.", { timeout: 20000 });
+await page.waitForSelector("text=What happened in your Firebase projects, and what to do first.", { timeout: 20000 });
 for (const needle of [
   "Deploy from GitHub ↗",
   "Read the source ↗",

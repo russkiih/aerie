@@ -13,7 +13,7 @@
     "trailingSlash": true,
     "headers": [
       {
-        "source": "**/*.@(js|css|woff2|svg|png|jpg|webp)",
+        "source": "**/*.@(js|css|woff2|svg|png|jpg|webp|mp4)",
         "headers": [
           {
             "key": "Cache-Control",
