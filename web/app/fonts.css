@@ -1,6 +1,8 @@
 /* The site's two fonts, served from /fonts instead of being fetched from Google
    during the build, so a build never depends on another service. Both are
-   under the SIL Open Font License (see the OFL.txt files in public/fonts). */
+   under the SIL Open Font License (see the OFL.txt files in public/fonts).
+   Browsers keep these files for a year, so a new version needs a new name.
+   scripts/blog-covers.mjs and demo/ use the Latin file too. */
 :root {
   --font-sans: "Hanken Grotesk", "Hanken Grotesk Fallback";
   --font-mono: "JetBrains Mono", "JetBrains Mono Fallback";

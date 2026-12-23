@@ -2,20 +2,14 @@
 // coverImage is a local "/blog-covers/<slug>.png", in Aerie's own look.
 // The images are committed, so the site build never needs a browser.
 //
-//   cd web && npm run build      # once: the card uses the built site font
-//   cd ../scripts && CHROME_PATH=/path/to/chrome node blog-covers.mjs
+//   cd scripts && CHROME_PATH=/path/to/chrome node blog-covers.mjs
 import { chromium } from "playwright-core";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web");
-const built = path.join(process.env.WEB_OUT || path.join(web, "out"), "_next", "static");
-const css = fs.readdirSync(path.join(built, "css")).map((f) => fs.readFileSync(path.join(built, "css", f), "utf8")).join("\n");
-// The Latin file of the site's sans font.
-const face = [...css.matchAll(/@font-face\{[^}]*Hanken_Grotesk[^}]*\}/g)].map((m) => m[0]).find((f) => f.includes("u+00??"));
-if (!face) throw new Error("Site font not found: build web/ first.");
-const font = fs.readFileSync(path.join(built, "media", face.match(/media\/([^)]+\.woff2)/)[1])).toString("base64");
+const font = fs.readFileSync(path.join(web, "public", "fonts", "hanken-grotesk-v12-latin.woff2")).toString("base64");
 const esc = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const card = (title) => `<!doctype html><meta charset="utf-8"><style>
