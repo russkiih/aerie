@@ -23,11 +23,15 @@ export function readPinned(email: string | null | undefined): string[] {
   }
 }
 
-export function savePinned(email: string, ids: string[]): void {
+/** False if it could not be saved (storage blocked or full). */
+export function savePinned(email: string, ids: string[]): boolean {
   try {
     if (ids.length) localStorage.setItem(pinnedKey(email), JSON.stringify(ids));
     else localStorage.removeItem(pinnedKey(email));
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Pinned first; within each group the order stays as it was. */

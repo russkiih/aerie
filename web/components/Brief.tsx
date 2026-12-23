@@ -135,14 +135,16 @@ function Mark({ brief }: { brief: Brief }) {
         ? ["Up", "bg-ok/15 text-ok"]
         : ["Down", "bg-[#e5534b]/15 text-[#f0716a]"]
       : maybe
-      ? [up ? "Up, not sure yet" : "Down, not sure yet", "bg-panel2 text-muted"]
+      ? [up ? "Up, not sure yet" : "Down, not sure yet", "max-w-[82px] bg-panel2 text-center text-muted sm:max-w-none"]
       : [
           { steady: "Steady", small: "Too few", nodata: "No visits", unread: "Incomplete" }[brief.status],
           "bg-panel2 text-muted",
         ];
   return (
     <span
-      className={`shrink-0 whitespace-nowrap rounded-full px-[9px] py-[3px] text-[11px] font-semibold ${cls}`}
+      className={`shrink-0 rounded-[11px] px-[9px] py-[3px] text-[11px] font-semibold ${
+        maybe ? "leading-tight sm:whitespace-nowrap" : "whitespace-nowrap"
+      } ${cls}`}
     >
       {brief.status === "change" && (
         <span aria-hidden="true">{up ? "▲ " : "▼ "}</span>
@@ -237,6 +239,7 @@ export function EstateBrief({
   const { entries, retry } = useBriefs(token, withGa, email);
   const [all, setAll] = useState(false);
   const [pins, setPins] = useState<string[]>([]);
+  const more = useRef<HTMLButtonElement>(null);
   useEffect(() => setPins(readPinned(email)), [email]);
 
   const unlinkedFailed = projects.filter(analyticsFailed);
@@ -270,13 +273,14 @@ export function EstateBrief({
   const shown = Math.max(ROWS_SHOWN, rows.filter((b) => pins.includes(b.id)).length);
   function togglePin(id: string, button: HTMLElement) {
     if (!email) return;
-    // From storage, so a pin made in another tab isn't lost.
-    const saved = readPinned(email);
-    const next = pins.includes(id) ? saved.filter((x) => x !== id) : [...saved, id];
-    savePinned(email, next);
-    setPins(next);
-    // The row moves, which can drop the keyboard's place.
-    requestAnimationFrame(() => button.focus({ preventScroll: true }));
+    const change = (list: string[]) =>
+      pins.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+    // From storage, so a pin made in another tab isn't lost. If it can't be
+    // saved, the pins on screen are the only ones there are.
+    const next = change(readPinned(email));
+    setPins(savePinned(email, next) ? next : change(pins));
+    // The row moves, or goes behind "Show all": keep the keyboard's place.
+    requestAnimationFrame(() => (button.isConnected ? button : more.current)?.focus());
   }
 
   return (
@@ -350,6 +354,7 @@ export function EstateBrief({
                 </ul>
                 {rows.length > shown && (
                   <button
+                    ref={more}
                     type="button"
                     aria-expanded={all}
                     onClick={() => setAll(!all)}

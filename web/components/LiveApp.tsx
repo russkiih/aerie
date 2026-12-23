@@ -581,6 +581,8 @@ export default function LiveApp() {
     // Without a click, a recently confirmed Pro plan is enough. "Free" is not:
     // that person may have subscribed since.
     const quiet = !interactive && !!who?.email && recentlyPro(who.email);
+    // It may have been confirmed since this page first looked (another tab).
+    if (!found && quiet) setTier("pro");
     setPlan(found || quiet ? "ok" : "unknown");
   }
   // Nobody, or possibly somebody else: nothing about the last person stays.

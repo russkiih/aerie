@@ -23,6 +23,16 @@ test("pins are kept per account and an empty list leaves nothing behind", () => 
   assert.deepEqual(backing, {});
 });
 
+test("a save that fails says so", () => {
+  const real = localStorage.setItem;
+  localStorage.setItem = () => {
+    throw new Error("full");
+  };
+  assert.equal(savePinned("a@example.com", ["b"]), false);
+  localStorage.setItem = real;
+  assert.equal(savePinned("a@example.com", ["b"]), true);
+});
+
 test("bad stored data reads as no pins", () => {
   for (const bad of ["{", "{}", "null", '"b"']) {
     backing[pinnedKey("a@example.com")] = bad;

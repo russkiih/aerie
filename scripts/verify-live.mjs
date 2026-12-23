@@ -1096,6 +1096,13 @@ await section.screenshot({ path: "live-sources-panels.png" });
   await tp.waitForFunction(() => window.gisAsked?.length > 0);
   await tp.waitForTimeout(1500);
   say((await note.count()) + (await ask.count()) + (await free.count()) + (await upgrade.count()) === 0, "a Pro plan confirmed days ago is not asked about again");
+  // Confirmed in another tab while this one shows Free: Refresh shows Pro.
+  await open("click", { plan: "free" });
+  await ask.waitFor({ timeout: 15000 });
+  await tp.evaluate(() => localStorage.setItem("aerie_plan_v1", JSON.stringify({ email: "russ@aerie.dev", tier: "pro", at: Date.now() })));
+  await tp.getByRole("button", { name: "Refresh" }).click();
+  await upgrade.waitFor({ state: "detached", timeout: 15000 });
+  say((await free.count()) + (await ask.count()) + (await note.count()) === 0, "a plan confirmed in another tab shows as Pro, never as Free");
   await open("click", { plan: "free" });
   await ask.waitFor({ timeout: 15000 });
   say(true, "someone last seen on Free can still say they are on Pro");
