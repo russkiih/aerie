@@ -2892,8 +2892,8 @@ function Landing({
             One sign-in, every project.
           </p>
           <p className="mt-2 text-[14.5px] leading-relaxed text-muted">
-            Every project you can reach appears. No config file, no service
-            account, no per-project setup.
+            Every project you can reach is found, and the free plan opens 3 of
+            them. No config file, no service account, no per-project setup.
           </p>
         </div>
         <div>
@@ -2934,11 +2934,11 @@ function Landing({
         />
         <Feature
           title="Know what it costs before the invoice does"
-          body="The watchdog estimates usage cost across every project, names the drivers, and flags spikes against each project's own baseline. Firebase bills after the fact; this runs before."
+          body="The watchdog estimates usage cost across every project, names the drivers, and flags spikes against each project's own baseline. Firebase bills after the fact; this runs before. Included with Pro."
         />
         <Feature
           title="An analyst that reads your numbers"
-          body="Insights and next moves grounded in your real data — what's working, what's a problem, what's bot traffic. Included with Pro; free and self-hosted users bring their own key."
+          body="Insights and next moves grounded in your real data — what's working, what's a problem, what's bot traffic. Included with Pro. If you self-host, you bring your own key."
         />
       </section>
 

@@ -45,6 +45,8 @@ export default function Clip({
     if (!el) return;
     wanted.current = el.paused;
     // A pause that comes before the first frame also ends up here: not a fault.
+    // A clip that failed once stays failed until it is loaded again.
+    if (el.error) el.load();
     if (el.paused) el.play().catch((e) => setFailed(e?.name !== "AbortError"));
     else el.pause();
   }
