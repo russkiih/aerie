@@ -1,21 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Hanken_Grotesk, JetBrains_Mono } from "next/font/google";
+import "./fonts.css";
 import "./globals.css";
 import { serializeJsonLd } from "@/lib/jsonld";
 
-const sans = Hanken_Grotesk({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-sans",
-  display: "swap",
-});
-
-const mono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500"],
-  variable: "--font-mono",
-  display: "swap",
-});
+// The two files nearly every page needs, asked for before the CSS is read.
+const FONTS = ["/fonts/hanken-grotesk-v12-latin.woff2", "/fonts/jetbrains-mono-v24-latin.woff2"];
 
 // Root is the branded marketing landing (logged-out) and the dashboard
 // (logged-in), so the metadata targets the buying search term. Update the
@@ -88,8 +77,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+    <html lang="en">
       <head>
+        {FONTS.map((href) => (
+          <link key={href} rel="preload" href={href} as="font" type="font/woff2" crossOrigin="anonymous" />
+        ))}
         {/* JSON-LD. Not an XSS vector: JSON_LD is a static constant authored
             here — no user input flows into it — and it contains no </script>
             sequence. This is Next's documented pattern for structured data. */}
