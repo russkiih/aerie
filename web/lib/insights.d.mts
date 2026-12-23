@@ -16,6 +16,8 @@ export interface FunnelStep {
   previous: number | null;
   /** YYYYMMDD when tracking of this step clearly began inside the window. */
   since?: string | null;
+  /** A stand-in (an email left, a booking): shown, never part of a rate. */
+  near?: boolean;
   /** YYYYMMDD the owner marked as the first correct day, while it still matters. */
   correctFrom?: string | null;
   event: string | null;
@@ -35,6 +37,8 @@ export interface Funnel {
   days: number;
   steps: FunnelStep[];
   sources: SourceRow[];
+  /** What a source column holds when it is not signups or payments. */
+  sourceColumns?: Partial<Record<StepKey, string>>;
   /** More sources than could be read, so `sources` is left empty. */
   tooManySources: boolean;
   /** Visitors who look automated. null = could not be checked. */

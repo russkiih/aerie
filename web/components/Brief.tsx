@@ -626,11 +626,12 @@ function stepRate({ steps, automated }: Funnel, i: number): string {
   const s = steps[i];
   if (s.key === "visit" && automated?.users)
     return `about ${count(automated.users)} look automated`;
-  if (s.correctFrom && s.since) return `correct from ${shortDay(s.correctFrom)}`;
+  if (s.correctFrom && s.since) return `correct from ${shortDay(s.correctFrom)} ${s.correctFrom.slice(0, 4)}`;
   if (s.since) return `first seen ${shortDay(s.since)}`;
   // A step tracked for part of the window is no base for a rate, and visitors
   // who look automated are left out.
-  const last = steps.slice(0, i).filter((x) => x.users != null && !x.since).pop();
+  // An email left or a booking is only compared with visitors.
+  const last = steps.slice(0, s.near ? 1 : i).filter((x) => x.users != null && !x.since && !x.near).pop();
   const before = last && last.key === "visit"
     ? { ...last, users: (last.users || 0) - (automated?.users || 0) }
     : last;
@@ -859,6 +860,7 @@ function EventNames({ projectId, email }: { projectId: string; email: string | n
               </label>
               <label className="mt-2 block text-[11.5px] font-medium text-muted">
                 Correct from (optional)
+                <span className="sr-only"> for {STEP_NAMES[s]}</span>
                 <input
                   type="date"
                   value={draft.correctFrom[s] || ""}

@@ -884,6 +884,15 @@ test("people who left an email are not said to sign up", () => {
     { rows: [["email_signup", 100], ["activate", 60], ["booking_confirmed", 40]].flatMap(([e, n]) => [row([e as string, "cur"], [n as number]), row([e as string, "base"], [n as number])]) },
     { rows: [row(["reddit.com"], [300]), row(["google"], [700])] },
     { rows: [row(["reddit.com", "email_signup"], [70]), row(["google", "email_signup"], [30])] }, {}]] });
-  assert.match(b.action.text, /“reddit.com”.*of its visitors leave an email/);
-  assert.doesNotMatch(b.action.text, /sign/);
+  assert.doesNotMatch(b.action.text, /sign|Left an email|Booked|Put more effort/);
+  assert.deepEqual(b.funnel.sourceColumns, { signup: "Left an email, not accounts", paid: "Booked, not payments" });
+});
+
+test("a better email form does not make the next step look broken", () => {
+  // Emails doubled; activation dipped by chance.
+  for (const e of [[["email_signup", 87, 44], ["activate", 24, 35]], [["sign_up", 87, 44], ["booking_confirmed", 24, 35]]] as [string, number, number][][]) {
+    const b = withEvents(e);
+    assert.doesNotMatch(b.action.text, /yourself today|Left an email|Booked/);
+    assert.ok(![b.dropoff?.from, b.dropoff?.to].includes(e[0][0] === "sign_up" ? "paid" : "signup"));
+  }
 });
