@@ -22,14 +22,14 @@ export const metadata: Metadata = {
     url: SITE,
     title: "Firebase Dashboard for Multiple Projects | Aerie",
     description:
-      "Stop checking Firebase one project at a time. Every project's users, traffic and costs on one page. Open source, free for 3 projects.",
+      "See what happened in your Firebase projects this week, and what to do first. Open source, free for 3 projects.",
     images: [{ url: "/shots/overview.png", width: 2880, height: 2546 }],
   },
   twitter: {
     card: "summary_large_image",
     title: "Firebase Dashboard for Multiple Projects | Aerie",
     description:
-      "Every Firebase project's users, traffic and costs on one page. Open source, free for 3 projects.",
+      "See what happened in your Firebase projects this week, and what to do first. Open source, free for 3 projects.",
     images: ["/shots/overview.png"],
   },
 };

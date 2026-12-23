@@ -2762,9 +2762,9 @@ function Landing({
             What happened in your Firebase projects, and what to do first.
           </h1>
           <p className="mx-auto mt-5 max-w-xl text-[16px] leading-relaxed text-muted lg:mx-0">
-            Sign in with Google and Aerie checks all your projects at once. It
-            tells you in plain words which ones changed this week and where to
-            look first. Users, traffic, data and costs sit on the same page.
+            Aerie reads Google Analytics for your projects in one go. It tells
+            you in plain words which ones changed this week and where to look
+            first, with your users, traffic and data on the same page.
           </p>
           <div className="mt-8 flex flex-col items-center gap-3 lg:items-start">
             <button
@@ -2799,7 +2799,7 @@ function Landing({
         <Clip
           name="what-happened-v1"
           label="Demo with invented projects. Aerie says Paper Kites is down 57% this week and to check reddit.com first. Opening the project shows reddit.com visits fell from 300 to 60."
-          caption="Invented projects and numbers. Yours show here once you sign in."
+          caption="Invented projects and numbers. Yours come from Google Analytics."
         />
       </section>
 
@@ -2816,7 +2816,8 @@ function Landing({
           </p>
           <p className="mt-4 text-[15.5px] leading-relaxed text-muted">
             Use Claude on your computer? You can connect it to Aerie, so it
-            reads the numbers itself when you ask.{" "}
+            reads the numbers itself when you ask. That takes some technical
+            setup.{" "}
             <a
               href={`${GITHUB_URL}/blob/main/docs/connect-claude.md`}
               target="_blank"
@@ -2970,9 +2971,11 @@ function Landing({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/shots/modal.png"
+          width={2880}
+          height={1920}
           loading="lazy"
           alt="A project detail view with traffic chart, realtime presence and a streamed AI analysis"
-          className="w-full rounded-[20px] border border-line3 shadow-pop"
+          className="h-auto w-full rounded-[20px] border border-line3 shadow-pop"
         />
       </section>
 
@@ -2980,9 +2983,11 @@ function Landing({
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src="/shots/breakdowns.png"
+        width={2880}
+        height={1920}
         loading="lazy"
         alt="Per-project breakdowns: pages, sources, countries, devices, operating systems, events and sign-in methods"
-        className="mt-16 w-full rounded-[20px] border border-line3 shadow-pop"
+        className="mt-16 h-auto w-full rounded-[20px] border border-line3 shadow-pop"
       />
 
       {/* trust — the section that earns the click */}

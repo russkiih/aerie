@@ -18,6 +18,7 @@ export default function Clip({
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
   // What the visitor last pressed wins over scrolling.
   const wanted = useRef<boolean | null>(null);
 
@@ -43,7 +44,8 @@ export default function Clip({
     const el = video.current;
     if (!el) return;
     wanted.current = el.paused;
-    if (el.paused) el.play().catch(() => {});
+    // A pause that comes before the first frame also ends up here: not a fault.
+    if (el.paused) el.play().catch((e) => setFailed(e?.name !== "AbortError"));
     else el.pause();
   }
 
@@ -61,13 +63,15 @@ export default function Clip({
           playsInline
           preload="none"
           aria-label={label}
+          onClick={toggle}
+          onPlaying={() => setFailed(false)}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
-          className="block h-auto w-full"
+          className="block h-auto w-full cursor-pointer"
         />
       </div>
       <figcaption className="relative mt-2 flex items-center justify-between gap-3 text-[12.5px] leading-snug text-muted">
-        <span>{caption}</span>
+        <span role="status">{failed ? "The clip could not be played. Check your connection and try again." : caption}</span>
         <button
           type="button"
           onClick={toggle}

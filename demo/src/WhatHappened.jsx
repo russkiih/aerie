@@ -40,7 +40,7 @@ function Estate() {
 
 function Project() {
   const f = useCurrentFrame();
-  const bars = [["reddit.com", 60, 300], ["google", 74, 75], ["(direct)", 45, 45]];
+  const sources = [["reddit.com", 60, 300], ["google", 74, 75], ["(direct)", 45, 45]];
   return (
     <Card style={{ position: "absolute", left: 28, right: 28, top: 28, bottom: 28, borderColor: c.line3 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -55,14 +55,11 @@ function Project() {
         <Advice title="Do this next">{ADVICE}</Advice>
       </Rise>
       <Rise from={TAP + 62} style={{ marginTop: 30 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 23, color: c.faint }}><span>Sources</span><span>This week / normal</span></div>
-        {bars.map(([name, now, normal]) => (
-          <div key={name} style={{ marginTop: 16 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 26 }}><span>{name}</span><span style={{ color: c.muted }}><b style={{ color: c.ink, fontWeight: 600 }}>{now}</b> / {normal}</span></div>
-            <div style={{ position: "relative", height: 12, borderRadius: 6, background: c.panel2, marginTop: 8, overflow: "hidden" }}>
-              <div style={{ position: "absolute", height: 12, borderRadius: 6, width: `${(normal / 300) * 100}%`, background: "#4a4239" }} />
-              <div style={{ position: "absolute", height: 12, borderRadius: 6, width: `${(now / 300) * 100 * at(f, TAP + 66, 26)}%`, background: now < normal / 2 ? c.accent : c.faint }} />
-            </div>
+        {[["Sources", "This week", "Normal"], ...sources].map(([name, now, normal], i) => (
+          <div key={name} style={{ display: "flex", fontSize: i ? 27 : 24, color: i ? c.ink : c.faint, padding: "13px 0", borderTop: i ? `2px solid ${c.line2}` : "none" }}>
+            <span style={{ flex: 1 }}>{name}</span>
+            <span style={{ width: 130, textAlign: "right", fontWeight: i ? 600 : 400, color: i === 1 ? c.accent : undefined }}>{now}</span>
+            <span style={{ width: 130, textAlign: "right", color: i ? c.muted : undefined }}>{normal}</span>
           </div>
         ))}
       </Rise>
@@ -72,11 +69,12 @@ function Project() {
 
 export function WhatHappened() {
   const f = useCurrentFrame();
-  const t = at(f, TAP + 8, 20);
+  // The first screen comes back at the end, so the loop has no cut.
+  const t = at(f, TAP + 8, 20) - at(f, 278, 20);
   return (
-    <Stage end={300}>
+    <Stage>
       <AbsoluteFill style={{ opacity: 1 - t * 0.9, transform: `scale(${1 - t * 0.04})` }}><Estate /></AbsoluteFill>
-      {f >= TAP + 8 && <AbsoluteFill style={{ opacity: t, transform: `translateY(${(1 - t) * 120}px)` }}><Project /></AbsoluteFill>}
+      {f >= TAP + 8 && <AbsoluteFill style={{ transform: `translateY(${(1 - t) * 900}px)` }}><Project /></AbsoluteFill>}
       <Tap x={470} y={318} when={TAP} />
     </Stage>
   );

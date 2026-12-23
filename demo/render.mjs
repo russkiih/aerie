@@ -11,7 +11,7 @@ const serveUrl = await bundle({ entryPoint: here("./src/index.jsx"), publicDir: 
 const browserExecutable = process.env.CHROME_PATH || null;
 
 // The still is the frame that says the most without moving.
-for (const [id, still] of [["what-happened", 30], ["ask-claude", 360]]) {
+for (const [id, still] of [["what-happened", 30], ["ask-claude", 330]]) {
   const composition = await selectComposition({ serveUrl, id, browserExecutable });
   await renderMedia({
     serveUrl, composition, browserExecutable, codec: "h264", crf: 23, pixelFormat: "yuv420p",

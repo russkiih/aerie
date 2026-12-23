@@ -1,7 +1,7 @@
 import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
 import { Advice, at, c, Card, Label, pressed, Rise, Stage, Tap } from "./ui.jsx";
 
-const COPY = 62, SWITCH = 112, PASTE = 140, SEND = 172, ANSWER = 200;
+const COPY = 62, SWITCH = 104, PASTE = 116, SEND = 140, ANSWER = 160;
 const answer = [
   ["What changed", "Paper Kites lost 241 of its usual 420 weekly visits. Almost all of that is reddit.com: 300 down to 60."],
   ["Likely reason (a guess)", "A post or link there stopped bringing people. Google and direct visits held steady."],
@@ -10,7 +10,7 @@ const answer = [
 
 function Aerie() {
   const f = useCurrentFrame();
-  const copied = f >= COPY + 4;
+  const copied = f >= COPY + 4 && f < 340;
   return (
     <Card style={{ position: "absolute", left: 28, right: 28, top: 120 }}>
       <Label>What happened and what to do</Label>
@@ -39,7 +39,7 @@ function Chat() {
   const paste = (
     <div style={{ background: c.panel2, border: `2px solid ${c.line3}`, borderRadius: 24, padding: "20px 26px" }}>
       <div style={{ fontSize: 26, lineHeight: 1.35 }}>You are my growth analyst. Below is my own website analytics from Aerie…</div>
-      <div style={{ fontSize: 21, color: c.faint, marginTop: 8 }}>Pasted from Aerie · 3 projects</div>
+      <div style={{ fontSize: 25, color: c.faint, marginTop: 8 }}>Pasted from Aerie · 3 projects</div>
     </div>
   );
   return (
@@ -63,7 +63,7 @@ function Chat() {
             {f >= PASTE ? <Rise from={PASTE} y={8}>{paste}</Rise> : <div style={{ fontSize: 28, color: c.faint, padding: "4px 6px" }}>Paste here</div>}
           </div>
         ) : (
-          <div style={{ fontSize: 21, color: c.faint, textAlign: "center", opacity: interpolate(f, [ANSWER, ANSWER + 15], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) }}>
+          <div style={{ fontSize: 27, color: c.muted, textAlign: "center", opacity: interpolate(f, [ANSWER, ANSWER + 15], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) }}>
             Example with invented numbers. Yours will differ.
           </div>
         )}
@@ -74,9 +74,10 @@ function Chat() {
 
 export function AskClaude() {
   const f = useCurrentFrame();
-  const t = at(f, SWITCH, 22);
+  // The first screen comes back at the end, so the loop has no cut.
+  const t = at(f, SWITCH, 22) - at(f, 366, 22);
   return (
-    <Stage end={420}>
+    <Stage>
       {t < 1 && <AbsoluteFill style={{ transform: `translateX(${-t * 220}px)`, opacity: 1 - t }}><Aerie /></AbsoluteFill>}
       {f >= SWITCH && <AbsoluteFill style={{ transform: `translateX(${(1 - t) * 720}px)` }}><Chat /></AbsoluteFill>}
       <Tap x={150} y={592} when={COPY} />

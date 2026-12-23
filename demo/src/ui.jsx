@@ -9,7 +9,7 @@ export const c = {
 export const SANS = '"Hanken Grotesk", sans-serif';
 
 const faces = [["Hanken Grotesk", "hanken-grotesk-v12-latin.woff2", "400 700"]];
-export function Stage({ children, end }) {
+export function Stage({ children }) {
   const [handle] = useState(() => delayRender("fonts"));
   useEffect(() => {
     Promise.all(faces.map(async ([family, file, weight]) => {
@@ -17,12 +17,9 @@ export function Stage({ children, end }) {
       document.fonts.add(await face.load());
     })).then(() => continueRender(handle));
   }, [handle]);
-  const f = useCurrentFrame();
-  // Fades out and in at the ends, so the loop has no hard cut.
-  const opacity = interpolate(f, [0, 10, end - 12, end - 1], [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <AbsoluteFill style={{ background: c.paper, fontFamily: SANS, color: c.ink }}>
-      <AbsoluteFill style={{ opacity }}>{children}</AbsoluteFill>
+      {children}
     </AbsoluteFill>
   );
 }
