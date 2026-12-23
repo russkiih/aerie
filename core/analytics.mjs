@@ -273,6 +273,12 @@ function answers({ getAuth, reset, fetchImpl, now, limit }) {
   function checkEvents(events) {
     for (const [step, name] of Object.entries(events || {})) {
       if (name === undefined) continue;
+      if (step === "correctFrom") {
+        for (const [s, d] of Object.entries(name || {}))
+          if (d !== undefined && (!["signup", "activation", "paid"].includes(s) || !/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d)) || new Date(d).toISOString().slice(0, 10) !== d))
+            throw new AnalyticsError("INPUT", "Give correctFrom as a real day, like 2026-01-31, for signup, activation or paid.");
+        continue;
+      }
       if (!["signup", "activation", "paid"].includes(step) || !EVENT_NAME.test(name))
         throw new AnalyticsError("INPUT", "Event names must start with a letter and use only letters, numbers and underscores, up to 40 characters.");
     }

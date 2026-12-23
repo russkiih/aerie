@@ -798,3 +798,119 @@ test("a launch that faded is not called a broken signup", () => {
     extra([["google", "Rome", 100, 5500, 0.6, 60, 0, 0]])] });
   for (const now of [0, 2, 3]) assert.doesNotMatch(brief(now).action.text, /still sends|yourself today/);
 });
+
+test("a signup event that fell is checked against new accounts", () => {
+  const make2 = (now: number | null, before: number | null) => buildBrief({
+    id: "d", name: "D", now: NOW, authSignups: now, authSignupsBefore: before,
+    reports: [[daily(() => 20), {}, {}, {}, {}], [
+      { rows: [row(["cur"], [680]), row(["base"], [670])] },
+      { rows: [row(["sign_up", "cur"], [2]), row(["sign_up", "base"], [20])] }, {}, {}, {}]],
+  });
+  // The event used to fire on every login: accounts never moved like that.
+  const moved = make2(2, 5);
+  assert.match(moved.action.text, /^Check whether the tracking of “sign_up” changed.*new accounts went from 5 to 2/);
+  assert.ok(moved.checks.some((c) => /signup event and new accounts disagree/.test(c)));
+  // Accounts fell too: people stopped.
+  const real = make2(2, 19);
+  assert.match(real.action.text, /^Go through “Visited” to “Signed up” yourself today/);
+  // Nothing to compare with: as before.
+  const alone = make2(null, null);
+  assert.match(alone.action.text, /^Go through “Visited” to “Signed up” yourself today/);
+  assert.ok(!alone.checks.some((c) => /disagree/.test(c)));
+});
+
+const ago = (n: number) => new Date(NOW - n * 864e5).toISOString().slice(0, 10);
+const withEvents = (events: [string, number, number][], extraInput: object = {}) => buildBrief({
+  id: "d", name: "D", now: NOW,
+  reports: [[daily(() => 40), {}, {}, {}, {}], [
+    { rows: [row(["cur"], [1000]), row(["base"], [1000])] },
+    { rows: events.flatMap(([e, c, b]) => [row([e, "cur"], [c]), row([e, "base"], [b])]) },
+    { rows: [row(["google"], [500])] }, { rows: events.map(([e, c]) => row(["google", e], [c])) }, {}]],
+  ...extraInput,
+});
+
+test("numbers from before the day the owner marked are not used", () => {
+  const ev: [string, number, number][] = [["sign_up", 20, 200], ["purchase", 15, 90]];
+  assert.match(withEvents(ev).action.text, /yourself today/);
+  const mark = (n: number) => withEvents(ev, { eventMap: { correctFrom: { signup: ago(n), paid: ago(n) } } });
+  // Still inside these 28 days: no rate, source or advice.
+  const recent = mark(5);
+  assert.equal(recent.funnel.steps[1].since, ago(5).replace(/-/g, ""));
+  assert.equal(recent.funnel.steps[1].users, 20);
+  assert.equal(recent.dropoff, null);
+  assert.equal(recent.funnel.sources[0].signup, null);
+  assert.doesNotMatch(recent.action.text, /sign_up|Signed up|purchase|Put more effort/);
+  assert.ok(recent.checks.some((c) => /You marked “sign_up” as correct from/.test(c)));
+  // The day counts from its start: 28 full days are enough.
+  assert.ok(mark(27).funnel.steps[1].since);
+  const settled = mark(28);
+  assert.equal(settled.funnel.steps[1].since, null);
+  assert.equal(settled.funnel.steps[1].previous, null);
+  assert.equal(settled.dropoff?.worse, false);
+  // Both periods correct: as if nothing was marked.
+  assert.deepEqual(mark(56), withEvents(ev));
+  assert.deepEqual(withEvents(ev, { eventMap: { correctFrom: { signup: "rubbish" } } }), withEvents(ev));
+});
+
+test("an email signup or a booking is used under its own name, and only as a last resort", () => {
+  const b = withEvents([["email_signup", 60, 55], ["booking_confirmed", 40, 38]]);
+  assert.deepEqual(b.funnel.steps.map((s) => s.label), ["Visited", "Left an email", "Activated", "Booked"]);
+  assert.ok(b.checks.some((c) => /counts bookings/.test(c)));
+  const usual = withEvents([["email_signup", 600, 550], ["sign_up", 30, 28], ["booking_confirmed", 400, 380], ["purchase", 5, 5]]);
+  assert.deepEqual(usual.funnel.steps.map((s) => s.event), [null, "sign_up", null, "purchase"]);
+  // Real accounts beat an email signup; a name the owner typed keeps the usual label.
+  assert.equal(withEvents([["email_signup", 60, 55]], { authSignups: 12 }).funnel.steps[1].from, "auth");
+  assert.equal(withEvents([["booking_confirmed", 40, 38]], { eventMap: { paid: "booking_confirmed" } }).funnel.steps[3].label, "Paid");
+  const names = (m?: object) => JSON.stringify(insightRequests(m));
+  assert.match(names(), /email_signup.*booking_confirmed/);
+  assert.doesNotMatch(names({ signup: "sign_up", paid: "purchase" }), /email_signup|booking_confirmed/);
+});
+
+test("accounts that fell with the event confirm it, however many Analytics misses", () => {
+  const b = (ev: [number, number], acc: [number, number]) =>
+    withEvents([["sign_up", ...ev]], { authSignups: acc[0], authSignupsBefore: acc[1] });
+  // Analytics sees 60 to 80% of signups, always.
+  for (const [ev, acc] of [[[2, 16], [3, 20]], [[14, 70], [20, 100]], [[12, 60], [20, 100]]] as [[number, number], [number, number]][])
+    assert.match(b(ev, acc).action.text, /^(Go through|Check that the site still sends)/);
+  // Accounts held up: the event changed.
+  assert.match(b([20, 200], [18, 18]).action.text, /^Check whether the tracking/);
+  assert.match(b([14, 70], [98, 100]).action.text, /still sends|^Check whether the tracking/);
+});
+
+test("people who left an email are not said to sign up", () => {
+  const b = buildBrief({ id: "d", name: "D", now: NOW, reports: [[daily(() => 40), {}, {}, {}, {}], [
+    { rows: [row(["cur"], [1000]), row(["base"], [1000])] },
+    { rows: [["email_signup", 100], ["activate", 60], ["booking_confirmed", 40]].flatMap(([e, n]) => [row([e as string, "cur"], [n as number]), row([e as string, "base"], [n as number])]) },
+    { rows: [row(["reddit.com"], [300]), row(["google"], [700])] },
+    { rows: [row(["reddit.com", "email_signup"], [70]), row(["google", "email_signup"], [30])] }, {}]] });
+  assert.doesNotMatch(b.action.text, /Left an email|Booked|email_signup|Put more effort/);
+  assert.deepEqual(b.funnel.sourceColumns, { signup: "Left an email, not accounts", paid: "Booked, not payments" });
+});
+
+test("a better email form does not make the next step look broken", () => {
+  // Emails doubled; activation dipped by chance.
+  for (const e of [[["email_signup", 87, 44], ["activate", 24, 35]], [["sign_up", 87, 44], ["booking_confirmed", 24, 35]]] as [string, number, number][][]) {
+    const b = withEvents(e);
+    assert.doesNotMatch(b.action.text, /yourself today|Left an email|Booked/);
+    assert.ok(![b.dropoff?.from, b.dropoff?.to].includes(e[0][0] === "sign_up" ? "paid" : "signup"));
+  }
+});
+
+test("email signups and bookings change what is shown, never the advice", () => {
+  const cases: [string, number, number][][] = [
+    [["email_signup", 0, 60], ["purchase", 0, 94]],
+    [["email_signup", 0, 60], ["purchase", 29, 90]],
+    [["email_signup", 0, 60], ["activate", 29, 91]],
+    [["sign_up", 29, 89], ["booking_confirmed", 0, 59]],
+    [["email_signup", 80, 40], ["activate", 24, 35], ["booking_confirmed", 9, 30]],
+    [["email_signup", 60, 0]],
+  ];
+  for (const e of cases) {
+    const own = e.filter(([n]) => !/email_signup|booking_confirmed/.test(n));
+    for (const driverless of [{}, { eventMap: { correctFrom: { signup: "2026-07-30" } } }]) {
+      const [a, b] = [withEvents(e, driverless), withEvents(own, driverless)];
+      for (const k of ["headline", "action", "dropoff", "likely", "status"] as const) assert.deepEqual(a[k], b[k]);
+      for (const c of b.checks) assert.ok(a.checks.includes(c), c);
+    }
+  }
+});

@@ -38,10 +38,12 @@ test("the stdio server lists read-only tools and validates input", async (t) => 
     ["aerie_top", { projectId: "demo-one", dimension: "userId" }],
     ["aerie_top", { projectId: "demo-one", dimension: "page", limit: 51 }],
     ["aerie_funnel", { projectId: "demo-one", events: { paid: "bad name" } }],
+    ["aerie_brief", { projectId: "demo-one", events: { correctFrom: { signup: "last week" } } }],
+    ["aerie_brief", { projectId: "demo-one", events: { correctFrom: { signup: "2026-13-45" } } }],
   ]) {
     const r = await call(name, args);
     assert.equal(r.isError, true);
-    assert.match(r.content[0].text, /validation|invalid/i);
+    assert.match(r.content[0].text, /validation|invalid|real day/i);
   }
   const r = await call("aerie_brief", {});
   assert.equal(r.isError, true);

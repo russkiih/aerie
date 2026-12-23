@@ -96,13 +96,14 @@ export function fetchBrief(
 }
 
 async function readBrief(token: string, p: BriefProject, eventMap: EventMap): Promise<Brief> {
-  const [reports, authSignups, releases] = await Promise.all([
+  const [reports, accounts, releases] = await Promise.all([
     Promise.all(insightRequests(eventMap).map((b) => runBatch(token, p.propertyId, b))),
     (p.userCount || 0) > 0 ? newAccounts(token, p) : null,
     releaseTimes(token, p.id),
   ]);
+  const authSignups = accounts?.now ?? null;
   const authUnread = !!p.unread.users || ((p.userCount || 0) > 0 && authSignups === null);
-  return buildBrief({ id: p.id, name: p.name, reports, authSignups, authUnread, releases, eventMap });
+  return buildBrief({ id: p.id, name: p.name, reports, authSignups, authSignupsBefore: accounts?.before ?? null, authUnread, releases, eventMap });
 }
 
 async function runBatch(
@@ -120,22 +121,27 @@ async function runBatch(
   return data.reports;
 }
 
-/** New Firebase Auth accounts in the last 28 complete days; null if unknown. */
-async function newAccounts(token: string, p: BriefProject): Promise<number | null> {
+/** New Firebase Auth accounts in the last 28 complete days and the 28 before; null if unknown. */
+async function newAccounts(token: string, p: BriefProject): Promise<{ now: number | null; before: number | null }> {
   const auth = await fetchAuthBreakdown(token, p.id, {
     userCount: p.userCount,
     timeZone: p.timeZone,
-    days: FUNNEL_DAYS,
+    days: FUNNEL_DAYS * 2,
   });
-  if (!auth) return null;
-  const last = yesterdayIn(p.timeZone);
-  const first = nDatesEndingAt(last, FUNNEL_DAYS)[0];
-  // `knownAfter` itself is an incomplete day, so the window must start later.
-  // An early stop with no known day says nothing about the window either.
-  if (auth.capped && (!auth.knownAfter || first <= auth.knownAfter)) return null;
-  return auth.signupsByDay
-    .filter((d) => d.date >= first && d.date <= last)
-    .reduce((sum, d) => sum + d.count, 0);
+  if (!auth) return { now: null, before: null };
+  const dates = nDatesEndingAt(yesterdayIn(p.timeZone), FUNNEL_DAYS * 2);
+  const count = (first: string, last: string) =>
+    // `knownAfter` itself is an incomplete day, so the window must start later.
+    // An early stop with no known day says nothing about the window either.
+    auth.capped && (!auth.knownAfter || first <= auth.knownAfter)
+      ? null
+      : auth.signupsByDay
+          .filter((d) => d.date >= first && d.date <= last)
+          .reduce((sum, d) => sum + d.count, 0);
+  return {
+    now: count(dates[FUNNEL_DAYS], dates[FUNNEL_DAYS * 2 - 1]),
+    before: count(dates[0], dates[FUNNEL_DAYS - 1]),
+  };
 }
 
 /** Recent deploys of the default Hosting site. Optional, so failures are quiet. */

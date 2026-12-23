@@ -28,6 +28,13 @@ export const FUNNEL_EVENTS = {
   // "in_app_purchase" are left out on purpose: they can also fire for free trials.
   paid: ["purchase", "payment_succeeded"],
 };
+// Names that say something close to a step. Used only when no name above was
+// seen, and shown under their own label: a booking is not a payment.
+const NEAR_EVENTS = {
+  signup: { email_signup: "Left an email" },
+  paid: { booking_confirmed: "Booked" },
+};
+const nearNames = (step, map) => (EVENT_NAME.test(map?.[step] ?? "") ? [] : Object.keys(NEAR_EVENTS[step] || {}).filter((n) => !Object.values(map || {}).includes(n)));
 const EVENT_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 
 /**
@@ -79,12 +86,9 @@ const placesByWeek = (dateRanges) => ({
 
 /** Three batchRunReports bodies (GA4 allows five reports per batch). */
 export function insightRequests(eventMap) {
-  const funnelOnly = {
-    filter: {
-      fieldName: "eventName",
-      inListFilter: { values: [...new Set(Object.values(funnelEvents(eventMap)).flat())] },
-    },
-  };
+  const only = (values) => ({ filter: { fieldName: "eventName", inListFilter: { values: [...new Set(values)] } } });
+  const usual = Object.values(funnelEvents(eventMap)).flat();
+  const funnelOnly = only([...usual, ...Object.keys(NEAR_EVENTS).flatMap((step) => nearNames(step, eventMap))]);
   const split = (name) => ({
     dateRanges: [CUR, ...PAST],
     dimensions: dims(name),
@@ -167,7 +171,8 @@ export function insightRequests(eventMap) {
           dateRanges: [FCUR, FPREV],
           dimensions: dims("firstUserSource", "city"),
           metrics: mets("totalUsers"),
-          dimensionFilter: funnelOnly,
+          // Machines fill in email forms too, so only the usual names count here.
+          dimensionFilter: only(usual),
           limit: 10000,
         },
         placesByWeek(WEEKS[1]),
@@ -590,11 +595,15 @@ function readShort(first, second, change, month, days) {
 // The name with the most people NOW wins, so a renamed event does not look like
 // signups stopped. When another name for the same step came or went between the
 // two periods, the earlier number is not comparable and is dropped.
-function pickEvents(rows, eventMap) {
+function pickEvents(rows, eventMap, gaps, accountsKnown) {
   const picked = {};
   const comparable = {};
   for (const [step, names] of Object.entries(funnelEvents(eventMap))) {
-    const seen = names.map((name) => rows.find((x) => x.label === name)).filter((r) => r && r.cur + r.base > 0);
+    const find = (list) => list.map((name) => rows.find((x) => x.label === name)).filter((r) => r && r.cur + r.base > 0);
+    const usual = find(names);
+    // Real accounts, even when that read failed, say more than an email signup.
+    // And in a cut-off answer the usual name may only be missing from view.
+    const seen = usual.length || gaps || (step === "signup" && accountsKnown) ? usual : find(nearNames(step, eventMap));
     const best = seen.reduce((b, r) => (!b || r.cur > b.cur || (r.cur === b.cur && r.base > b.base) ? r : b), null);
     picked[step] = best?.label || null;
     comparable[step] = !seen.some((r) => r !== best && r.cur > 0 !== r.base > 0);
@@ -608,8 +617,8 @@ function readFunnel(reports, authSignups, authUnread, eventMap, extra, days) {
   // A total Google withheld is unknown, not 0.
   const total = (n) => ((withheld(totals) || missingRows(totals)) && !n ? null : n);
   const rows = splitRows(events, String);
-  const { picked, comparable } = pickEvents(rows, eventMap);
   const gaps = cutOff(events, true) || withheld(events);
+  const { picked, comparable } = pickEvents(rows, eventMap, gaps, authSignups != null || authUnread);
   const automated = readAutomated(extra?.[0], extra?.[3], t, total(t.cur) != null, days);
   // The first day an event was seen, when that is clearly inside the window
   // and it was never seen before it: tracking began part way through.
@@ -619,17 +628,28 @@ function readFunnel(reports, authSignups, authUnread, eventMap, extra, days) {
     const first = rowsOf(extra[2]).filter((x) => dim(x, 0) === r.label && val(x, 0) > 0).map((x) => dim(x, 1)).sort()[0];
     return first && first >= windowStart ? first : null;
   };
+  // The owner can say from which day a step's numbers are correct. Until that
+  // day has left a period, its count there is not used for anything.
+  const last = days[days.length - 1].date;
+  const day = (back) => new Date(Date.UTC(+last.slice(0, 4), +last.slice(4, 6) - 1, +last.slice(6, 8) - back)).toISOString().slice(0, 10).replace(/-/g, "");
+  const correct = (key) => {
+    const from = (eventMap?.correctFrom?.[key] || "").replace(/-/g, "");
+    return /^\d{8}$/.test(from) ? { from, now: from <= day(FUNNEL_DAYS - 1), before: from <= day(2 * FUNNEL_DAYS - 1) } : { now: true, before: true };
+  };
   const steps = STEP_KEYS.map((key) => {
     if (key === "visit")
       return { key, label: STEP_LABELS[key], users: total(t.cur), previous: total(t.base), event: null, from: total(t.cur) == null ? "unread" : "analytics" };
     const r = rows.find((x) => x.label === picked[key]);
     // An event with nobody earlier was most likely not sent yet, so the
     // earlier number is unknown rather than 0.
+    const ok = correct(key);
+    const near = nearNames(key, eventMap).includes(picked[key]) ? NEAR_EVENTS[key][picked[key]] : null;
     if (r) return {
-      key, label: STEP_LABELS[key], event: picked[key], from: gaps && !r.cur ? "unread" : "analytics",
+      key, label: near || STEP_LABELS[key], ...(near && { near: true }), event: picked[key], from: gaps && !r.cur ? "unread" : "analytics",
       users: gaps && !r.cur ? null : r.cur,
-      previous: comparable[key] && r.base > 0 ? r.base : null,
-      since: comparable[key] ? since(r) : null,
+      previous: comparable[key] && r.base > 0 && ok.before ? r.base : null,
+      since: !ok.now ? ok.from : comparable[key] ? since(r) : null,
+      correctFrom: ok.now && (ok.before || (comparable[key] && since(r))) ? null : ok.from,
     };
     if (key === "signup" && authSignups != null)
       return { key, label: STEP_LABELS[key], users: authSignups, previous: null, event: null, from: "auth" };
@@ -655,7 +675,7 @@ function readFunnel(reports, authSignups, authUnread, eventMap, extra, days) {
   const tracked = { signup: !!picked.signup, activation: !!picked.activation, paid: !!picked.paid };
   const tooManySources = cutOff(bySource) || cutOff(bySourceEvent);
   const split = withheld(bySource) || withheld(bySourceEvent);
-  const part = (step, n) => (!tracked[step] || (split && !n) ? null : n);
+  const part = (step, n) => (!tracked[step] || !correct(step).now || (split && !n) ? null : n);
   const sources = tooManySources ? [] : [...src.values()]
     .sort((a, b) => b.visit - a.visit || b.paid - a.paid)
     .slice(0, 8)
@@ -667,7 +687,10 @@ function readFunnel(reports, authSignups, authUnread, eventMap, extra, days) {
       activation: part("activation", r.activation),
       paid: part("paid", r.paid),
     }));
-  return { days: FUNNEL_DAYS, steps, sources, tooManySources, automated: automated && automated.shown, month: automated };
+  // Says what the columns hold when a step is not a signup or a payment.
+  const near = steps.filter((x) => x.near);
+  const sourceColumns = near.length ? { sourceColumns: Object.fromEntries(near.map((x) => [x.key, `${x.label}, not ${x.key === "paid" ? "payments" : "accounts"}`])) } : {};
+  return { days: FUNNEL_DAYS, steps, sources, ...sourceColumns, tooManySources, automated: automated && automated.shown, month: automated };
 }
 
 // The biggest drop-off: a step that got clearly worse beats the step that
@@ -730,12 +753,13 @@ const LOCAL_HOST = /^(localhost|127\.|0\.0\.0\.0|\[?::1|10\.|192\.168\.)/;
 /**
  * Build one project's brief.
  * @param input { id, name, reports: [batchA.reports, batchB.reports, batchC.reports],
+ *   authSignupsBefore?: number|null (the 28 days before; null = unknown),
  *   authSignups?: number|null, authUnread?: boolean (that read failed or was
  *   cut short), releases?: string[] (ISO times),
  *   eventMap?: { signup?, activation?, paid? }, now?: number }
  */
 export function buildBrief(input) {
-  const { id, name, authSignups = null, authUnread = false, releases = [], eventMap, now = Date.now() } = input;
+  const { id, name, authSignups = null, authSignupsBefore = null, authUnread = false, releases = [], eventMap, now = Date.now() } = input;
   const [a, b, c] = input.reports || [];
   // A failed read must never become "no visits" or "not tracked".
   if ([a, b].some((batch) => !Array.isArray(batch) || batch.length < 5 || batch.some((r) => !r)) ||
@@ -761,10 +785,18 @@ export function buildBrief(input) {
   // it can't explain a change, and only rows seen in both periods are shown.
   const patchy = DIMENSIONS.filter((_, i) => withheld(a[i + 1])).map(([key]) => key);
   for (const key of patchy) rowsBy[key] = rowsBy[key].filter((r) => r.cur > 0 && (r.base > 0 || !change.enoughHistory) && r.label !== "(other)");
-  const { month, ...funnel } = readFunnel(b || [], authSignups, authUnread, eventMap, c, long);
+  const { month, ...shown } = readFunnel(b || [], authSignups, authUnread, eventMap, c, long);
   const short = readShort(c?.[1], c?.[4], change, month, days);
   const time = unread ? null : readTime(days, change);
   const driver = readDriver(Object.fromEntries(DIMENSIONS.map(([key]) => [key, patchy.includes(key) ? [] : rowsBy[key]])), change);
+  // An email left or a booking is only shown. Everything below is worked out as
+  // if that step was not tracked, so it can neither cause nor hide an alarm.
+  const near = shown.steps.filter((x) => x.near).map((x) => x.key);
+  const funnel = !near.length ? shown : {
+    ...shown,
+    steps: shown.steps.map((x) => (x.near ? { key: x.key, label: STEP_LABELS[x.key], users: null, previous: null, event: null, from: "missing" } : x)),
+    sources: shown.sources.map((r) => ({ ...r, ...Object.fromEntries(near.map((k) => [k, null])) })),
+  };
   const dropoff = readDropoff({ ...funnel, month });
   const step = Object.fromEntries(funnel.steps.map((s) => [s.key, s]));
 
@@ -786,13 +818,22 @@ export function buildBrief(input) {
     checks.push(`${n0(local)} visits in the last 28 days came from a development machine (localhost). Turn analytics off there so your own testing is not counted.`);
   if (change.late)
     checks.push("Yesterday looks low, but Google Analytics can take up to two days to finish counting, so this is not treated as a drop yet.");
-  if (step.signup.from === "analytics" && authSignups != null && authSignups >= 10) {
+  if (step.signup.from === "analytics" && !(step.signup.correctFrom && step.signup.since) && authSignups != null && authSignups >= 10) {
     const seen = step.signup.users;
     if (seen < authSignups * 0.7)
       checks.push(`Firebase Auth shows ${n0(authSignups)} new accounts in 28 days but Analytics recorded ${n0(seen)} people signing up, so some signups are not being tracked.`);
     else if (seen > authSignups * 1.3)
       checks.push(`Analytics recorded ${n0(seen)} people signing up in 28 days but Firebase Auth shows ${n0(authSignups)} new accounts, so the ${step.signup.event} event probably also fires on sign-in.`);
   }
+  // An event that fell far more than real accounts most likely changed what it
+  // counts: accounts held up, or the event used to count more than accounts.
+  // Analytics always misses some signups, so a steady gap says nothing.
+  const s = step.signup;
+  const tracking = dropoff?.worse && dropoff.to === "signup" && s.event && authSignups > 0 && authSignupsBefore >= 5 &&
+    authSignups / authSignupsBefore >= (2 * s.users) / s.previous &&
+    (authSignups >= authSignupsBefore * 0.8 || s.previous >= Math.max(authSignupsBefore * 1.3, authSignupsBefore + 3));
+  if (tracking)
+    checks.push(`The signup event and new accounts disagree: “${step.signup.event}” went from ${n0(step.signup.previous)} to ${n0(step.signup.users)} people, new Firebase Auth accounts (which may include tests) from ${n0(authSignupsBefore)} to ${n0(authSignups)}. The tracking may have changed.`);
   for (const key of tooMany)
     checks.push(`There are too many different ${{ source: "sources", page: "landing pages", country: "countries", device: "devices" }[key]} to compare exactly, so they are left out of this brief.`);
   if (funnel.tooManySources)
@@ -801,8 +842,10 @@ export function buildBrief(input) {
     checks.push("Google Analytics held back or estimated some numbers for this project (it does this to protect visitors' privacy, or on large sites), so some counts may be low or missing.");
   if (step.signup.from === "unread" && authUnread)
     checks.push("New Firebase Auth accounts could not be read in full, so the signup number is unknown.");
-  for (const s of funnel.steps)
-    if (s.since)
+  for (const s of [...funnel.steps, ...shown.steps.filter((x) => x.near && x.correctFrom)])
+    if (s.correctFrom)
+      checks.push(`You marked “${s.event}” as correct from ${dayName(s.correctFrom)} ${s.correctFrom.slice(0, 4)}. ${s.since ? `Its ${FUNNEL_DAYS} days still include days before that, so its number is not used for rates, sources or advice yet.` : "The 28 days before are not compared, as they include days before that."}`);
+    else if (s.since)
       checks.push(`“${s.event}” was first seen on ${dayName(s.since)}. If you started sending it then, its number covers only part of the ${FUNNEL_DAYS} days, so it is left out of the drop-off for now.`);
     else if (s.event && s.users > 0 && s.previous == null)
       checks.push(`“${s.event}” has no comparable earlier number. If you started sending it recently, its count covers only part of the 28 days.`);
@@ -810,6 +853,10 @@ export function buildBrief(input) {
   const paidName = eventMap?.paid || "";
   if (paidName && !/^(purchased?|purchase_(completed|succeeded)|payment_(succeeded|success|received|completed)|invoice_paid|order_(paid|completed)|charge_succeeded|subscription_paid)$/i.test(paidName))
     checks.push(`Aerie cannot tell if “${paidName}” is only sent when money arrives. If it is also sent when nobody pays (a free trial, or a checkout that was only started), “Paid” is too high.`);
+  if (near.includes("paid"))
+    checks.push("“booking_confirmed” counts bookings, which is not the same as money received.");
+  if (near.includes("signup"))
+    checks.push("“email_signup” counts people who left an email, not accounts.");
   const missing = funnel.steps.filter((s) => s.from === "missing" || s.from === "auth");
   if (missing.length)
     checks.push(`Not tracked yet: ${missing.map((s) => `${s.label.toLowerCase()} (send “${funnelEvents(eventMap)[s.key][0]}”, or tell Aerie which event you use)`).join(", ")}.`);
@@ -925,12 +972,15 @@ export function buildBrief(input) {
   if (broke && target.event &&
     (dropoff.toUsers === 0 || (dropoff.to === "signup" && authSignups != null && authSignups >= 10 && target.users < authSignups * 0.7)))
     act(80, `Check that the site still sends “${target.event}”: ${n0(target.previous)} people did it in the 28 days before, ${n0(target.users)} now. If it does, go through that step yourself.`, "funnel");
+  // Real accounts say otherwise: ask about the event before the step.
+  else if (broke && tracking)
+    act(80, `Check whether the tracking of “${target.event}” changed: ${n0(target.previous)} people did it in the 28 days before, ${n0(target.users)} now, but new accounts went from ${n0(authSignupsBefore)} to ${n0(authSignups)}. If nothing changed, go through that step yourself.`, "funnel");
   if (broke)
     act(80, `Go through “${dropoff.fromLabel}” to “${dropoff.toLabel}” yourself today: ${dropoff.previousRate == null ? `${n0(dropoff.toUsers)} people did the second in 28 days, against ${n0(target.previous)} in the 28 before` : `it fell from ${p0(dropoff.previousRate)} to ${p0(dropoff.rate)}`}.`, "funnel");
   if (change.unusual && change.direction === "up")
     act(65, driver && driver.dimension === "source" && driver.label !== "(direct)" ? `Check in the funnel below whether visitors from “${driver.label}” sign up. If they do, do more of what brought them.`
       : driver?.dimension === "page" ? `Add a clear signup step to “${driver.label}” while people are landing there.`
-      : "Check in the funnel below whether the extra visits are signing up before you do more of it.", driver?.dimension || "funnel");
+      : `Check in the funnel below whether the extra visits are signing up before you do more of it.`, driver?.dimension || "funnel");
   if ((step.signup.from === "missing" || step.signup.from === "auth") && step.visit.users >= MIN_STEP)
     act(50, `Send the event “${wanted.signup[0]}” when an account is created, so you can see which sources bring real users.`, "funnel");
   if (step.paid.from === "missing" && step.signup.users >= 10)
@@ -963,7 +1013,7 @@ export function buildBrief(input) {
     id, name: cleanLabel(name), status, headline, quality, likely, bots,
     change: { ...publicChange, engagedRate: change.current ? curEngaged / change.current : null, engaged, shortShare: short ? short.share : null },
     driver: driver && { dimension: driver.dimension, label: driver.label, current: driver.current, normal: driver.normal, share: driver.share },
-    funnel, dropoff, action, checks,
+    funnel: shown, dropoff, action, checks,
     evidence: { days: days.map(({ date, visits }) => ({ date, visits: unread && !visits ? null : visits })), ...evidence },
     tooMany,
     heldBack: patchy,
@@ -1034,8 +1084,8 @@ export function buildPrompt(briefs) {
   const data = briefs.map((b) => ({
     project: b.name, headline: b.headline, visitQuality: b.quality, whereItShowsUp: b.likely, suggestedAction: b.action.text,
     visits: { thisWeek: b.change.current, thisWeekIsAMinimum: b.status === "unread" || undefined, normalWeek: b.change.normal, lowestRecentWeek: b.change.low, highestRecentWeek: b.change.high, weeksCompared: b.change.weeks },
-    funnelLast28Days: b.funnel.steps.map((s) => ({ step: s.label, count: s.users, previous28Days: s.previous, trackedSince: s.since || undefined, countedFrom: { analytics: "Google Analytics people", auth: "new Firebase Auth accounts", missing: "not tracked", unread: "could not be read" }[s.from] })),
-    likelyAutomated: b.funnel.automated, funnelBySource: b.funnel.sources, dataChecks: b.checks, breakdownsHeldBackByGoogle: b.heldBack, breakdownsTooLongToRead: b.tooMany,
+    funnelLast28Days: b.funnel.steps.map((s) => ({ step: s.label, count: s.users, previous28Days: s.previous, trackedSince: (!s.correctFrom && s.since) || undefined, correctFrom: s.correctFrom || undefined, countedFrom: { analytics: "Google Analytics people", auth: "new Firebase Auth accounts", missing: "not tracked", unread: "could not be read" }[s.from] })),
+    likelyAutomated: b.funnel.automated, funnelBySource: b.funnel.sources, funnelBySourceColumns: b.funnel.sourceColumns, dataChecks: b.checks, breakdownsHeldBackByGoogle: b.heldBack, breakdownsTooLongToRead: b.tooMany,
     biggestMoves: { sources: b.evidence.source, landingPages: b.evidence.page, countries: b.evidence.country, devices: b.evidence.device },
   }));
   return [

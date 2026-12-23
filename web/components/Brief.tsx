@@ -626,10 +626,12 @@ function stepRate({ steps, automated }: Funnel, i: number): string {
   const s = steps[i];
   if (s.key === "visit" && automated?.users)
     return `about ${count(automated.users)} look automated`;
+  if (s.correctFrom && s.since) return `correct from ${shortDay(s.correctFrom)} ${s.correctFrom.slice(0, 4)}`;
   if (s.since) return `first seen ${shortDay(s.since)}`;
   // A step tracked for part of the window is no base for a rate, and visitors
   // who look automated are left out.
-  const last = steps.slice(0, i).filter((x) => x.users != null && !x.since).pop();
+  // An email left or a booking is only compared with visitors.
+  const last = steps.slice(0, s.near ? 1 : i).filter((x) => x.users != null && !x.since && !x.near).pop();
   const before = last && last.key === "visit"
     ? { ...last, users: (last.users || 0) - (automated?.users || 0) }
     : last;
@@ -731,13 +733,13 @@ function FunnelPanel({
                   Visited
                 </th>
                 <th scope="col" className="w-[46px] pb-1 text-right font-medium sm:w-[80px]">
-                  Signed up
+                  {funnel.steps[1].label}
                 </th>
                 <th scope="col" className="w-[58px] pb-1 text-right font-medium sm:w-[80px]">
                   Activated
                 </th>
                 <th scope="col" className="w-[36px] pb-1 text-right font-medium sm:w-[64px]">
-                  Paid
+                  {funnel.steps[3].label}
                 </th>
               </tr>
             </thead>
@@ -780,6 +782,7 @@ const field = (names: EventMap) => ({
   signup: names.signup || "",
   activation: names.activation || "",
   paid: names.paid || "",
+  correctFrom: { ...names.correctFrom } as Partial<Record<(typeof EVENT_STEPS)[number], string>>,
 });
 
 /** Lets a project use its own Analytics event for each funnel step. */
@@ -826,11 +829,14 @@ function EventNames({ projectId, email }: { projectId: string; email: string | n
         <form onSubmit={save} className="mt-3">
           <p className="text-[12px] leading-relaxed text-muted">
             If your app sends its own Google Analytics events, type their names
-            here. Leave a box empty to use the usual names.
+            here. Leave a box empty to use the usual names. If a step was counted
+            wrongly for a while, pick the first day its numbers are right, and
+            Aerie leaves out what came before.
           </p>
           <div className="mt-2.5 grid gap-3 sm:grid-cols-3">
             {EVENT_STEPS.map((s) => (
-              <label key={s} className="block min-w-0 text-[11.5px] font-medium text-muted">
+              <div key={s} className="min-w-0">
+              <label className="block text-[11.5px] font-medium text-muted">
                 {STEP_NAMES[s]}
                 <input
                   value={draft[s]}
@@ -852,6 +858,20 @@ function EventNames({ projectId, email }: { projectId: string; email: string | n
                   </span>
                 )}
               </label>
+              <label className="mt-2 block text-[11.5px] font-medium text-muted">
+                Correct from (optional)
+                <span className="sr-only"> for {STEP_NAMES[s]}</span>
+                <input
+                  type="date"
+                  value={draft.correctFrom[s] || ""}
+                  onChange={(e) => {
+                    setDraft({ ...draft, correctFrom: { ...draft.correctFrom, [s]: e.target.value } });
+                    setNote(null);
+                  }}
+                  className="mt-1 min-h-[40px] w-full min-w-0 appearance-none rounded-[10px] border border-line bg-inset px-3 text-[16px] text-ink [color-scheme:dark] focus:border-accent focus:outline-none sm:text-[12px]"
+                />
+              </label>
+              </div>
             ))}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
