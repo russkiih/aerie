@@ -1,11 +1,12 @@
 import { Composition, registerRoot } from "remotion";
-import { WhatHappened } from "./WhatHappened.jsx";
-import { AskClaude } from "./AskClaude.jsx";
+import { FPS, H, W } from "./kit.jsx";
+import { KnowFirst, LENGTH } from "./KnowFirst.jsx";
+import { AskWhy, LENGTH as ASK } from "./AskWhy.jsx";
 
-const size = { width: 720, height: 900, fps: 30 };
+const size = { width: W, height: H, fps: FPS };
 registerRoot(() => (
   <>
-    <Composition id="what-happened" component={WhatHappened} durationInFrames={300} {...size} />
-    <Composition id="ask-claude" component={AskClaude} durationInFrames={390} {...size} />
+    <Composition id="know-first" component={KnowFirst} durationInFrames={LENGTH} {...size} />
+    <Composition id="ask-claude" component={AskWhy} durationInFrames={ASK} {...size} />
   </>
 ));

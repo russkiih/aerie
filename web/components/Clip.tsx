@@ -29,6 +29,9 @@ export default function Clip({
     el.muted = true;
     const saveData = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches || saveData;
+    // The first frame hands over to the film without a jump. Without the film,
+    // a later frame says more.
+    if (still) el.poster = `/clips/${name}-still.webp`;
     const seen = new IntersectionObserver(
       ([entry]) => {
         if (!entry.isIntersecting) el.pause();
@@ -38,7 +41,7 @@ export default function Clip({
     );
     seen.observe(el);
     return () => seen.disconnect();
-  }, []);
+  }, [name]);
 
   function toggle() {
     const el = video.current;
@@ -52,14 +55,14 @@ export default function Clip({
   }
 
   return (
-    <figure className="mx-auto w-full max-w-[430px]">
+    <figure className="mx-auto w-full max-w-[600px]">
       <div className="relative overflow-hidden rounded-[22px] border border-line3 bg-paper shadow-pop">
         <video
           ref={video}
           src={`/clips/${name}.mp4`}
           poster={`/clips/${name}.webp`}
-          width={720}
-          height={900}
+          width={1200}
+          height={1000}
           muted
           loop
           playsInline

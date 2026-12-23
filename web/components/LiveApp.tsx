@@ -2797,8 +2797,8 @@ function Landing({
           )}
         </div>
         <Clip
-          name="what-happened-v1"
-          label="Demo with invented projects. Aerie says Paper Kites is down 57% this week and to check reddit.com first. Opening the project shows reddit.com visits fell from 300 to 60."
+          name="know-first-v1"
+          label="Demo with invented projects. Eight separate project tabs become one board that shows which are up, down or steady. Paper Kites is down 57%, and Aerie says to check reddit.com first."
           caption="Invented projects and numbers. Yours come from Google Analytics."
         />
       </section>
