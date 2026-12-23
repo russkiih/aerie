@@ -80,6 +80,7 @@ import {
   initialTier,
   fetchTier,
   lastKnownTier,
+  recentlyPro,
   startCheckout,
   type Tier,
   type Plan,
@@ -577,7 +578,10 @@ export default function LiveApp() {
       if (found) setTier(found);
     }
     settling.current = false;
-    setPlan(found ? "ok" : "unknown");
+    // Without a click, a recently confirmed Pro plan is enough. "Free" is not:
+    // that person may have subscribed since.
+    const quiet = !interactive && !!who?.email && recentlyPro(who.email);
+    setPlan(found || quiet ? "ok" : "unknown");
   }
   // Nobody, or possibly somebody else: nothing about the last person stays.
   function forgetAccount() {

@@ -941,7 +941,20 @@ await section.screenshot({ path: "live-sources-panels.png" });
   check((await estate.locator("li").filter({ hasText: "Quiet Otter" }).count()) === 0 &&
     (await estate.getByText(/Couldn.t read 1 project/).count()) === 1, "failed batch is an error, not a row");
   check((await estate.getByText(/1 project without Google Analytics/).count()) === 1, "projects without Analytics are counted");
+  // The last row, pinned, comes first and stays there without "Show all".
+  const last = estate.locator("li").last();
+  const pinName = await last.getByRole("button", { name: /at the top$/ }).getAttribute("aria-label");
+  const pin = estate.getByRole("button", { name: pinName, exact: true });
+  const first = () => estate.locator("li").first().getByRole("button", { name: pinName, exact: true }).count();
+  await pin.click();
+  check((await first()) === 1 && (await pin.getAttribute("aria-pressed")) === "true", "a pinned project moves to the top");
+  await bp.reload();
+  await estate.getByRole("button", { name: /^Show all 6/ }).waitFor({ timeout: 30000 });
+  check((await first()) === 1 && (await estate.locator("li").count()) === 5, "and is still there after a reload");
   await fits("estate");
+  await pin.click();
+  check((await first()) === 0, "unpinning puts it back");
+  await estate.getByRole("button", { name: /^Show all 6/ }).click();
 
   await bp.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(TARGET).origin });
   await estate.getByRole("button", { name: "Ask Claude" }).click();
@@ -996,7 +1009,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
   await closeDialog();
 
   // Project window: brief, evidence, funnel.
-  await estate.locator("li").filter({ hasText: "Paper Kites" }).getByRole("button").click();
+  await estate.locator("li").filter({ hasText: "Paper Kites" }).getByRole("button").first().click();
   const week = dialog.getByRole("region", { name: "This week" });
   const funnel = dialog.getByRole("region", { name: "From visit to paid" });
   await week.waitFor({ timeout: 15000 });
@@ -1078,7 +1091,16 @@ await section.screenshot({ path: "live-sources-panels.png" });
   const upgrade = tp.getByRole("button", { name: "Upgrade", exact: true });
   MOCK_TIER = "pro";
 
-  await open("click", { plan: "pro" });
+  // Confirmed days ago: nothing to ask, although Google won't answer.
+  await open("click", { plan: "pro", ageDays: 4 });
+  await tp.waitForFunction(() => window.gisAsked?.length > 0);
+  await tp.waitForTimeout(1500);
+  say((await note.count()) + (await ask.count()) + (await free.count()) + (await upgrade.count()) === 0, "a Pro plan confirmed days ago is not asked about again");
+  await open("click", { plan: "free" });
+  await ask.waitFor({ timeout: 15000 });
+  say(true, "someone last seen on Free can still say they are on Pro");
+
+  await open("click", { plan: "pro", ageDays: 6 });
   await note.waitFor({ timeout: 15000 });
   say((await free.count()) === 0, "blocked window: the last known Pro plan stays");
   const asked = await tp.evaluate(() => window.gisAsked);
@@ -1098,7 +1120,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
   say((await upgrade.count()) === 1 && (await free.count()) === 0, "a plan confirmed over a week ago is not trusted");
 
   for (const mode of ["wide", "other", "hang"]) {
-    await open(mode, { plan: "pro" });
+    await open(mode, { plan: "pro", ageDays: 6 });
     await note.waitFor({ timeout: 15000 });
     say((await free.count()) === 0, `Google answers "${mode}": nothing sent, plan unconfirmed`);
   }
@@ -1124,8 +1146,9 @@ await section.screenshot({ path: "live-sources-panels.png" });
   noUserInfo = true;
   await tp.evaluate(() => { localStorage.removeItem("aerie_id_token_v2"); });
   await tp.reload();
-  await note.waitFor({ timeout: 15000 });
-  say((await upgrade.count()) === 0, "user info failing after a reload keeps the known Pro plan");
+  await projectCard(tp).waitFor({ timeout: 20000 });
+  await tp.waitForTimeout(3000);
+  say((await upgrade.count()) + (await free.count()) + (await ask.count()) + (await note.count()) === 0, "user info failing after a reload keeps the known Pro plan");
   noUserInfo = false;
 
   // Signing out while Google is still answering sends and saves nothing.
@@ -1142,7 +1165,7 @@ await section.screenshot({ path: "live-sources-panels.png" });
     localStorage.setItem("aerie_token_v3", JSON.stringify({ ...t, exp: 1 }));
   });
   const refresh = tp.getByRole("button", { name: "Refresh" });
-  await open("click", { plan: "pro" });
+  await open("click", { plan: "pro", ageDays: 6 });
   await note.waitFor({ timeout: 15000 });
   await tp.evaluate(() => { localStorage.setItem("mock_gis", "slow"); localStorage.setItem("mock_who", "b"); });
   await tp.getByRole("button", { name: "Confirm with Google" }).click();
