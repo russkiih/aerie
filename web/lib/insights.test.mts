@@ -856,7 +856,6 @@ test("an email signup or a booking is used under its own name, and only as a las
   const b = withEvents([["email_signup", 60, 55], ["booking_confirmed", 40, 38]]);
   assert.deepEqual(b.funnel.steps.map((s) => s.label), ["Visited", "Left an email", "Activated", "Booked"]);
   assert.ok(b.checks.some((c) => /counts bookings/.test(c)));
-  assert.doesNotMatch(b.action.text, /purchase|sign_up/);
   const usual = withEvents([["email_signup", 600, 550], ["sign_up", 30, 28], ["booking_confirmed", 400, 380], ["purchase", 5, 5]]);
   assert.deepEqual(usual.funnel.steps.map((s) => s.event), [null, "sign_up", null, "purchase"]);
   // Real accounts beat an email signup; a name the owner typed keeps the usual label.
@@ -884,7 +883,7 @@ test("people who left an email are not said to sign up", () => {
     { rows: [["email_signup", 100], ["activate", 60], ["booking_confirmed", 40]].flatMap(([e, n]) => [row([e as string, "cur"], [n as number]), row([e as string, "base"], [n as number])]) },
     { rows: [row(["reddit.com"], [300]), row(["google"], [700])] },
     { rows: [row(["reddit.com", "email_signup"], [70]), row(["google", "email_signup"], [30])] }, {}]] });
-  assert.doesNotMatch(b.action.text, /sign|Left an email|Booked|Put more effort/);
+  assert.doesNotMatch(b.action.text, /Left an email|Booked|email_signup|Put more effort/);
   assert.deepEqual(b.funnel.sourceColumns, { signup: "Left an email, not accounts", paid: "Booked, not payments" });
 });
 
@@ -894,5 +893,24 @@ test("a better email form does not make the next step look broken", () => {
     const b = withEvents(e);
     assert.doesNotMatch(b.action.text, /yourself today|Left an email|Booked/);
     assert.ok(![b.dropoff?.from, b.dropoff?.to].includes(e[0][0] === "sign_up" ? "paid" : "signup"));
+  }
+});
+
+test("email signups and bookings change what is shown, never the advice", () => {
+  const cases: [string, number, number][][] = [
+    [["email_signup", 0, 60], ["purchase", 0, 94]],
+    [["email_signup", 0, 60], ["purchase", 29, 90]],
+    [["email_signup", 0, 60], ["activate", 29, 91]],
+    [["sign_up", 29, 89], ["booking_confirmed", 0, 59]],
+    [["email_signup", 80, 40], ["activate", 24, 35], ["booking_confirmed", 9, 30]],
+    [["email_signup", 60, 0]],
+  ];
+  for (const e of cases) {
+    const own = e.filter(([n]) => !/email_signup|booking_confirmed/.test(n));
+    for (const driverless of [{}, { eventMap: { correctFrom: { signup: "2026-07-30" } } }]) {
+      const [a, b] = [withEvents(e, driverless), withEvents(own, driverless)];
+      for (const k of ["headline", "action", "dropoff", "likely", "status"] as const) assert.deepEqual(a[k], b[k]);
+      for (const c of b.checks) assert.ok(a.checks.includes(c), c);
+    }
   }
 });

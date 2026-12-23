@@ -21,7 +21,8 @@ recorded for later use and is not shown in the funnel yet.
    above and a few common ones (`signup`, `account_created`, `activated`, …) and
    uses only one per step, so sending two never counts anyone twice. If there is
    none, `email_signup` shows as "Left an email" and `booking_confirmed` as
-   "Booked". If a step was counted wrongly for a while, set **Correct from**
+   "Booked". Those two are only shown: rates and advice treat the step as not
+   tracked. If a step was counted wrongly for a while, set **Correct from**
    there, and earlier days are left out of rates and advice.
 2. **No personal data.** Never send an email, name, phone number, IP address or
    free text a user typed, in a parameter or in a page address.
